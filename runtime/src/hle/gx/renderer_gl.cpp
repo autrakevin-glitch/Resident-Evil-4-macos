@@ -1350,7 +1350,7 @@ static void submit_pending() {
   static const bool s_upload_map = [] {
     const char *e = NJ_ENV("NJ_UPLOAD");
     if (e) return std::strcmp(e, "map") == 0 || std::strcmp(e, "mapnoinv") == 0;
-#if defined(NJ_GLES) || defined(__ANDROID__)
+#if defined(NJ_GLES) || defined(__ANDROID__) || defined(__APPLE__)   // NJ_MAC_MAP
     return true;   // Actif par defaut sur Android pour eviter le blocage pilote Adreno
 #else
     return false;

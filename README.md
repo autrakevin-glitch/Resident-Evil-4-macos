@@ -11,7 +11,8 @@ Tested on an M1 MacBook Pro (8 GB) from a clean clone:
 
 - The runtime, recompiler (`njrecomp`), and generated game build successfully.
 - The game boots at 30 fps (its original frame rate) after selecting Disc 1.
-- Keyboard input works, with minor issues. Mouse input is not yet verified.
+- Keyboard input works. Mouse aiming works for guns and the knife (USA retail disc).
+- Known issues: frame drops in crowded areas; keyboard/mouse button icons are not available yet.
 - Graphics: OpenGL 4.1, running over Metal on macOS.
 
 ## Requirements

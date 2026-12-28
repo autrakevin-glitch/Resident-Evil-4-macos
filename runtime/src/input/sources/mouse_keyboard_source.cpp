@@ -28,6 +28,8 @@
 // Compteurs du runtime, hors namespace (src/hle/gx.cpp).
 extern uint64_t g_st_frames;
 extern uint64_t g_stat_draws;
+void nj_knife_mouse(float dx, float dy);   // hle/wii_aim.cpp
+bool nj_aim_ready(bool held);              // hle/wii_aim.cpp
 
 namespace nj::runtime {
 extern GuestCpu* g_guest;
@@ -238,6 +240,10 @@ void KbmSource::poll(PadState pads[4]) {
         }
     }
 
+    // NJ_KNIFE_MOUSE : en joue (arme ou couteau), les touches de deplacement ne visent plus
+    if (tr == 255 || tl == 255)
+        sx = sy = 0.f;
+
     // --- Visee a la souris -------------------------------------------------
     //
     // Ce qui manquait vraiment. L'entree de mise en joue arrivait deja intacte
@@ -297,7 +303,9 @@ void KbmSource::poll(PadState pads[4]) {
             const double freq = (double) SDL_GetPerformanceFrequency();
             const float dt = last ? (float) ((now - last) / freq) : 0.0f;
             last = now;
-            mouse_turn_apply(dx, dy, dt, tr == 255 || fake_ptr);
+            if (!::nj_aim_ready(tr == 255 || tl == 255))   // NJ_AIM_READY : animation de mise en joue
+                dx = dy = 0;
+            mouse_turn_apply(dx, dy, dt, tr == 255 || tl == 255 || fake_ptr);
         }
 
         // Visee au doigt : seulement avec le pointeur Wii (la visee GameCube garde le stick tactile).
@@ -374,7 +382,10 @@ void KbmSource::poll(PadState pads[4]) {
             clamp_wide(nj::runtime::gfx::g_aim_mode == 1 && nj::runtime::gfx::g_stick_aim > 0 &&
                        nj::runtime::input::re4_aiming());
         }
-        if (pc_aim_enabled()) {
+        const bool knife_aim = tl == 255 && tr != 255;   // couteau : la souris passe par le stick
+        if (knife_aim) {
+            ::nj_knife_mouse((float) dx, -(float) dy * inv);   // NJ_KNIFE_DIRECT
+        } else if (pc_aim_enabled()) {
             // Visee PC de l'UHD : en joue, le deplacement brut va a PlWepLockCtrl (wii_aim.cpp),
             // pas au stick. Echelle de re4_tweaks (UseRawMouseInput) : X = brut / 10 x MOUSE_SENS,
             // Y = -brut / 7 x MOUSE_SENS, a 60 i/s avec deltaTime 0,5 ; a nos 30 i/s de logique
@@ -389,7 +400,7 @@ void KbmSource::poll(PadState pads[4]) {
                 pc_mouse_take(a, b);                      // rien ne reste d'une visee precedente
             }
             pc_prev_aim = aiming;
-        } else if (wii_aim_enabled()) {
+        } else if (!knife_aim && wii_aim_enabled()) {
             static const float wsens = [] {
                 const char* e = NJ_ENV("NJ_WII_SENS");
                 const float v = e ? (float) std::atof(e) : 0.0f;

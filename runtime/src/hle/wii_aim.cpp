@@ -534,6 +534,9 @@ bool pc_lock_ctrl(GuestCpu& cpu) {
     } else {
         rep = 0.0f;
     }
+    // NJ_MOUSE_LINEAR : la souris n'a pas la rampe du stick (lente a chaque petit geste)
+    if (mdx != 0.0f || mdy != 0.0f)
+        rep = 7.0f;
     m.write_f32(kRepCtr, rep);
 
     call(cpu, kFnKamae);
@@ -620,8 +623,62 @@ namespace nj::runtime::input {
 bool wii_pointer_weapon(int wep_no) { return pointer_weapon(wep_no); }
 }
 
+// NJ_KNIFE_DIRECT : la souris bouge le couteau sans passer par la vitesse du stick.
+static std::atomic<int> g_knife_dx{0}, g_knife_dy{0};
+static std::atomic<uint32_t> g_knife_ms{0};
+void nj_knife_mouse(float dx, float dy) {
+    g_knife_dx += (int)dx;
+    g_knife_dy += (int)dy;
+    g_knife_ms = now_ms();
+}
+
+// NJ_AIM_READY : tant que le jeu n'a pas commence a viser, la souris est ignoree (0,8 s au plus,
+// pour les armes qui n'appellent pas PlWepLockCtrl).
+static std::atomic<uint32_t> g_lock_ms{0};
+bool nj_aim_ready(bool held) {
+    static uint32_t since = 0;
+    const uint32_t t = now_ms();
+    if (!held) {
+        since = 0;
+        return true;
+    }
+    if (!since)
+        since = t;
+    return t - g_lock_ms.load() < 100 || t - since > 800;
+}
+
 void nj_wii_PlWepLockCtrl(GuestCpu& cpu, GuestFn orig) {
     const uint32_t lr = cpu.lr;
+    g_lock_ms = now_ms();
+    if (now_ms() - g_knife_ms.load() < 100) {
+        // NJ_KNIFE_STICK : la hauteur passe par le stick du jeu (sinon PlWepLockRand revient au
+        // point memorise) ; repCtr a 6 : pas de rampe. La rotation reste directe.
+        auto& m = cpu.mmu;
+        const uint32_t pl = m.read32(kPPL);
+        const float dx = (float)g_knife_dx.exchange(0), dy = (float)g_knife_dy.exchange(0);
+        const uint8_t jx = m.read8(kJoy), jy = m.read8(kJoy + 1);
+        if (dy != 0.0f) {
+            // NJ_KNIFE_1A1 : hauteur posee directement (actuelle = cible, ni rampe ni lissage) ;
+            // le stick a 1 sert seulement a dire « ca bouge » pour que le jeu memorise le point.
+            const bool invert = (int32_t)m.read32(m.read32(kPSys)) < 0;
+            const float step = (invert ? -dy : dy) * 0.0028f * nj::runtime::Config::get().mouse_sensitivity;
+            const float t = std::fmin(1.0f, std::fmax(-1.0f, m.read_f32(kM3r) + step));
+            m.write_f32(kM3r, t);
+            m.write_f32(kM3r + 4, t);
+            m.write8(kJoy + 1, (uint8_t)(int8_t)(dy > 0.0f ? 1 : -1));
+            m.write_f32(kRepCtr, 0.0f);
+        }
+        if (heap_ptr(pl))
+            m.write_f32(pl + 0xA4, m.read_f32(pl + 0xA4) -
+                                       dx * 0.0018f * nj::runtime::Config::get().mouse_sensitivity);
+        cpu.pc = nj::runtime::ga(0x8017A154);
+        orig(cpu);
+        m.write8(kJoy, jx);
+        m.write8(kJoy + 1, jy);
+        return;
+    }
+    g_knife_dx = 0;
+    g_knife_dy = 0;
     if (pointer_active() && pointer_lock_ctrl(cpu)) {
         cpu.lr = lr;
         cpu.pc = lr;

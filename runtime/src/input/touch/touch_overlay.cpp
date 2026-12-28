@@ -111,6 +111,31 @@ bool upload_atlas(GLuint tex, const unsigned char* png, int png_size, int aw, in
         stbi_image_free(px);
         return false;
     }
+    // NJ_CURSOR : curseur et marque de touche dessines ici (atlas vide dans ce depot)
+    if (png == kAtlasPng) {
+        auto paint = [&](int cell, bool hit) {
+            const int ox = (cell % kCols) * kAtlasCell, oy = (cell / kCols) * kAtlasCell;
+            for (int y = 0; y < kAtlasCell; ++y)
+                for (int x = 0; x < kAtlasCell; ++x) {
+                    const int dx = x - kAtlasCell / 2, dy = y - kAtlasCell / 2;
+                    const int d2 = dx * dx + dy * dy, ax = dx < 0 ? -dx : dx, ay = dy < 0 ? -dy : dy;
+                    bool white = false, dark = false;
+                    if (hit) {
+                        white = ax - ay < 6 && ay - ax < 6 && ax > 30 && ax < 70;
+                    } else {
+                        white = (d2 >= 58 * 58 && d2 <= 72 * 72) || d2 <= 10 * 10;
+                        dark = (d2 >= 52 * 52 && d2 <= 78 * 78) || d2 <= 16 * 16;
+                    }
+                    if (!white && !dark)
+                        continue;
+                    unsigned char* q = px + ((oy + y) * iw + ox + x) * 4;
+                    q[0] = q[1] = q[2] = white ? 255 : 0;
+                    q[3] = white ? 255 : 160;
+                }
+        };
+        paint(IconWiiCursor, false);
+        paint(kAtlasHitmarkerCell, true);
+    }
     // Alpha premultiplie : sans lui, le filtrage melange le blanc des traits avec le noir des
     // pixels transparents voisins et cerne chaque icone d'un liseré sombre.
     for (int i = 0; i < iw * ih; ++i) {

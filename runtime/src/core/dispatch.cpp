@@ -28,6 +28,13 @@ extern "C" void nj_p3_jit_start();   // p3_jit.cpp (NJ_P3_JIT) ou p3_jit_stub.cp
 extern "C" bool nj_p3_host_open();   // p3_host.cpp (NJ_P3_JIT) ou p3_jit_stub.cpp
 #include "runtime/game_version.h"
 extern "C" void PADRead(nj::runtime::GuestCpu& ctx);   // hle/pad.cpp (NJ_LIMPIO)
+// NJ_USA_AIM : visee a la souris (hle/wii_aim.cpp) sur le DOL USA comercial
+using NjGuestFn = void (*)(nj::runtime::GuestCpu&);
+void nj_wii_PlWepLockCtrl(nj::runtime::GuestCpu&, NjGuestFn);
+void nj_wii_getMarkerPos(nj::runtime::GuestCpu&, NjGuestFn);
+void nj_wii_getPitch(nj::runtime::GuestCpu&, NjGuestFn);
+void nj_wii_drawLaserSight(nj::runtime::GuestCpu&, NjGuestFn);
+void nj_wii_PlWepHitCheck2(nj::runtime::GuestCpu&, NjGuestFn);
 
 namespace nj::runtime {
 bool interpret_single(GuestCpu& ctx);   // hle/fallback_cpu.cpp
@@ -111,9 +118,45 @@ inline void normalize_pc(GuestCpu& ctx) {
     if (ctx.pc >= g_t.rel_scan_lo && ctx.pc < 0x81800000u) ctx.pc = rel_to_aot(ctx);
 }
 
+uint32_t g_usa_skip = 0;
+inline void run_at(GuestCpu& ctx);
+
+// Execute la fonction d'origine jusqu'a son retour (meme lr, meme pile).
+void usa_orig(GuestCpu& ctx) {
+    const uint32_t ret = ctx.lr, sp = ctx.gpr[1];
+    g_usa_skip = ctx.pc;
+    do {
+        normalize_pc(ctx);
+        run_at(ctx);
+    } while (ctx.alive && !(ctx.pc == ret && ctx.gpr[1] == sp));
+}
+
+using UsaWrap = void (*)(GuestCpu&, NjGuestFn);
+inline UsaWrap usa_wrap(uint32_t a) {
+    switch (a) {
+        case 0x8014415Cu: return &::nj_wii_PlWepLockCtrl;
+        case 0x8003E638u: return &::nj_wii_getMarkerPos;
+        case 0x80143794u: return &::nj_wii_getPitch;
+        case 0x8003E170u: return &::nj_wii_drawLaserSight;
+        case 0x80142FE8u: return &::nj_wii_PlWepHitCheck2;
+        default: return nullptr;
+    }
+}
+
 inline void run_at(GuestCpu& ctx) {
     const uint32_t target = ctx.pc;
     ++ctx.retired;
+    const bool usa_skip = g_usa_skip == target;
+    g_usa_skip = 0;
+    if (const UsaWrap w = usa_skip ? nullptr : usa_wrap(target); w && game_version() == GameVersion::Usa) {
+        static int logged = 0;
+        if (logged < 12) { ++logged; std::fprintf(stderr, "[HOOK_AIM] %08X\n", target); }
+        const uint32_t lr = ctx.lr;
+        w(ctx, &usa_orig);
+        ctx.lr = lr;
+        ctx.pc = lr;
+        return;
+    }
     // NJ_USA_PADREAD : PADRead del DOL USA comercial
     if (target == 0x8007B9B8u && game_version() == GameVersion::Usa) {
         ::PADRead(ctx);

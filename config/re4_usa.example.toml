@@ -1,6 +1,6 @@
-# NJ_EXAMPLE: plantilla para njrecomp. Sustituye cada CAMBIA_ESTA_RUTA.
+# NJ_EXAMPLE: template for njrecomp. Replace every /CHANGE/THIS/PATH with a real path.
 project_name = "Nightjar"
-input_game_dir = "CAMBIA_ESTA_RUTA/disco_usa"
-output_dir = "CAMBIA_ESTA_RUTA/salida"
-runtime_source_dir = "CAMBIA_ESTA_RUTA/runtime"
-symbols_csv = "CAMBIA_ESTA_RUTA/simbolos_usa.csv"
+input_game_dir = "/CHANGE/THIS/PATH/disco_usa"
+output_dir = "/CHANGE/THIS/PATH/salida"
+runtime_source_dir = "/CHANGE/THIS/PATH/runtime"
+symbols_csv = "/CHANGE/THIS/PATH/simbolos_usa.csv"

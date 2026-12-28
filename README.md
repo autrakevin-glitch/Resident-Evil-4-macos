@@ -11,7 +11,7 @@ Tested on an M1 MacBook Pro (8 GB) from a clean clone:
 
 - The runtime, recompiler (`njrecomp`), and generated game build successfully.
 - The game boots at 30 fps (its original frame rate) after selecting Disc 1.
-- Keyboard input works. Mouse input is not yet verified.
+- Keyboard input works, with minor issues. Mouse input is not yet verified.
 - Graphics: OpenGL 4.1, running over Metal on macOS.
 
 ## Requirements
@@ -42,7 +42,7 @@ When finished, `~/Documents/re4_mac` should contain exactly these two folders:
 ```sh
 mkdir -p ~/re4-build/salida ~/re4-build/perfil
 cd ~/re4-build
-git clone [https://github.com/autrakevin-glitch/Resident-Evil-4-macos.git](https://github.com/autrakevin-glitch/Resident-Evil-4-macos.git)
+git clone https://github.com/autrakevin-glitch/Resident-Evil-4-macos.git
 cd Resident-Evil-4-macos
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build -j 4
@@ -53,7 +53,7 @@ cmake --build build -j 4
 Create `~/re4-build/re4_usa.toml` (replace `/path/to/your/symbols_g4be08.csv` with the real path to your symbols CSV):
 
 ```sh
-cat <<'TOML' > ~/re4-build/re4_usa.toml
+cat <<TOML > ~/re4-build/re4_usa.toml
 project_name = "Nightjar"
 input_game_dir = "$HOME/Documents/re4_mac"
 output_dir = "$HOME/re4-build/salida"
@@ -62,7 +62,7 @@ symbols_csv = "/path/to/your/symbols_g4be08.csv"
 TOML
 ```
 
-> **Note:** Replace `$HOME` with your full user path (for example, `/Users/yourname`).
+> **Note:** the shell replaces `$HOME` with your user path when you run this command. Only `symbols_csv` must be edited.
 
 ### Step 4: Recompile the Game Code
 
@@ -94,3 +94,5 @@ When the Nightjar window opens, click **Select Disc 1** and pick your `.iso`, `.
 See `LICENSE` and `LEGAL.md`.
 
 This copy removes the decompilation, screenshots, and icons from the original repository.
+
+<!-- NJ_README_FIX -->

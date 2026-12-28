@@ -2,41 +2,89 @@
 
 Experimental branch based on [Resident-Evil-4-Native-Port](https://github.com/st4rwhx/Resident-Evil-4-Native-Port).
 
-This repository does not include the game or any code generated from your disc. You must provide your own copy.
+This repository does not include the game or any code generated from your disc. You must provide your own legal copy.
 Not affiliated with Capcom or Nintendo.
 
 ## Status
 
-Tested on an M1 MacBook Pro (8 GB):
+Tested on an M1 MacBook Pro (8 GB) from a clean clone:
 
-- The runtime and recompiler build from this branch.
-- In a local build (not from this clean clone), the game boots at 30 fps, its original frame rate.
-- Keyboard input responds in that build, though it still has issues. Mouse input is not yet verified.
+- The runtime, recompiler (`njrecomp`), and generated game build successfully.
+- The game boots at 30 fps (its original frame rate) after selecting Disc 1.
+- Keyboard input works. Mouse input is not yet verified.
 - Graphics: OpenGL 4.1, running over Metal on macOS.
 
-Unverified: generating and booting the game from a clean clone.
+## Requirements
 
-## Limitations
+- Apple Silicon Mac (macOS)
+- Xcode Command Line Tools and CMake
+- [Dolphin Emulator](https://dolphin-emu.org/) (to extract your Disc 1 image)
+- Your own legal **Resident Evil 4 (USA)** GameCube Disc 1 (`G4BE08`, `main.dol` SHA-1 `5aa5385172d976aa1d9348553b1a3fbc2f5d9622`)
+- A `symbols_csv` file (required by `njrecomp`, not included in this repository)
 
-- The keyboard hook currently applies only to the retail USA `main.dol`
-  (SHA-1 `5aa5385172d976aa1d9348553b1a3fbc2f5d9622`), at `0x8007B9B8`.
-- It was tested with code generated using symbols from the debug prototype. With accurate
-  symbols, calls may be direct and the hook would no longer trigger; in that case,
-  `PADRead` needs to be added to `hle_natives`.
+## Step-by-Step Guide
 
-## Building the Engine
+### Step 1: Extract Disc 1 with Dolphin
 
-Requires Xcode Command Line Tools and CMake.
+1. Open **Dolphin Emulator**.
+2. Right-click **Resident Evil 4 (USA) (Disc 1)** (`G4BE08`) and open **Properties**.
+3. Go to the **Filesystem** tab.
+4. Right-click **Disc - G4BE08** and select **Extract Entire Disc...**.
+5. Save the extracted files inside your `Documents` folder in a new folder named `re4_mac` (`~/Documents/re4_mac`).
+
+When finished, `~/Documents/re4_mac` should contain exactly these two folders:
+
+- `files`
+- `sys`
+
+### Step 2: Clone the Repository and Build the Engine
 
 ```sh
+mkdir -p ~/re4-build/salida ~/re4-build/perfil
+cd ~/re4-build
+git clone [https://github.com/autrakevin-glitch/Resident-Evil-4-macos.git](https://github.com/autrakevin-glitch/Resident-Evil-4-macos.git)
+cd Resident-Evil-4-macos
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build -j 4
 ```
 
-## Configuration
+### Step 3: Create the Configuration File
 
-`config/re4_usa.example.toml` is a template. Update the paths to match your setup.
-The symbol file is not included.
+Create `~/re4-build/re4_usa.toml` (replace `/path/to/your/symbols_g4be08.csv` with the real path to your symbols CSV):
+
+```sh
+cat <<'TOML' > ~/re4-build/re4_usa.toml
+project_name = "Nightjar"
+input_game_dir = "$HOME/Documents/re4_mac"
+output_dir = "$HOME/re4-build/salida"
+runtime_source_dir = "$HOME/re4-build/Resident-Evil-4-macos/runtime"
+symbols_csv = "/path/to/your/symbols_g4be08.csv"
+TOML
+```
+
+> **Note:** Replace `$HOME` with your full user path (for example, `/Users/yourname`).
+
+### Step 4: Recompile the Game Code
+
+```sh
+cd ~/re4-build/Resident-Evil-4-macos
+./build/recomp/njrecomp ~/re4-build/re4_usa.toml
+```
+
+### Step 5: Build and Launch Nightjar
+
+```sh
+cmake -S ~/re4-build/salida -B ~/re4-build/salida/build -DCMAKE_BUILD_TYPE=Release
+cmake --build ~/re4-build/salida/build -j 4
+HOME="$HOME/re4-build/perfil" ~/re4-build/salida/build/Nightjar
+```
+
+When the Nightjar window opens, click **Select Disc 1** and pick your `.iso`, `.gcm`, or `.rvz` image of Disc 1. The game will boot right after.
+
+## Notes
+
+- Disc 2 is not requested on initial boot (it is only needed later in the campaign).
+- `config/re4_usa.example.toml` is provided as a template if you prefer to configure custom paths.
 
 ## Credits
 

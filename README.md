@@ -15,6 +15,30 @@ Tested on an M1 MacBook Pro (8 GB) from a clean clone:
 - Known issues: frame drops in crowded areas; keyboard/mouse button icons are not available yet.
 - Graphics: OpenGL 4.1, running over Metal on macOS.
 
+<!-- NJ_PROGRESS -->
+## Progress
+
+`████████████░░░░░░░░` **8 of 13 goals (62%)**
+
+This counts goals, not the effort each one takes.
+
+### Done
+- [x] Builds on Apple Silicon (runtime, recompiler and generated game)
+- [x] Boots and runs at 30 fps, the game's original frame rate
+- [x] Keyboard input
+- [x] Mouse aiming with guns
+- [x] Mouse control for the knife
+- [x] On-screen aim cursor
+- [x] Repository without game files
+- [x] Symbol list generator and step-by-step build guide
+
+### To do
+- [ ] Keyboard/mouse button icons
+- [ ] Fix frame drops in crowded areas
+- [ ] Native Metal renderer
+- [ ] Test the guide on a brand-new Mac
+- [ ] Test a full playthrough
+
 ## Requirements
 
 - Apple Silicon Mac (macOS)

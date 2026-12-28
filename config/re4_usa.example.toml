@@ -1,0 +1,6 @@
+# NJ_EXAMPLE: plantilla para njrecomp. Sustituye cada CAMBIA_ESTA_RUTA.
+project_name = "Nightjar"
+input_game_dir = "CAMBIA_ESTA_RUTA/disco_usa"
+output_dir = "CAMBIA_ESTA_RUTA/salida"
+runtime_source_dir = "CAMBIA_ESTA_RUTA/runtime"
+symbols_csv = "CAMBIA_ESTA_RUTA/simbolos_usa.csv"

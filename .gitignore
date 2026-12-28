@@ -26,3 +26,11 @@ tools/sn-gcc/cc1plus
 # external checkouts used by tools/research/mwccdbg (see its README)
 tools/research/mwccdbg/mwcc-debugger
 tools/research/mwccdbg/retrowin32
+
+# local saves and files created when running Nightjar
+/memcard_*.raw
+/backups/
+/ui_buttons/
+
+# backup copies
+*.orig

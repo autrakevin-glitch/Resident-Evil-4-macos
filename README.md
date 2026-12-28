@@ -20,7 +20,7 @@ Tested on an M1 MacBook Pro (8 GB) from a clean clone:
 - Xcode Command Line Tools and CMake
 - [Dolphin Emulator](https://dolphin-emu.org/) (to extract your Disc 1 image)
 - Your own legal **Resident Evil 4 (USA)** GameCube Disc 1 (`G4BE08`, `main.dol` SHA-1 `5aa5385172d976aa1d9348553b1a3fbc2f5d9622`)
-- A `symbols_csv` file (required by `njrecomp`, not included in this repository)
+- An internet connection (the symbol list is downloaded in step 3)
 
 ## Step-by-Step Guide
 
@@ -50,7 +50,13 @@ cmake --build build -j 4
 
 ### Step 3: Create the Configuration File
 
-Create `~/re4-build/re4_usa.toml` (replace `/path/to/your/symbols_g4be08.csv` with the real path to your symbols CSV):
+`njrecomp` needs a symbol list. This generates it from the file published in the original Nightjar repository (the names come from a debug build, so some do not match the retail disc):
+
+```sh
+python3 ~/re4-build/Resident-Evil-4-macos/tools/make_symbols.py ~/re4-build/symbols_g4be08.csv
+```
+
+Then create `~/re4-build/re4_usa.toml`:
 
 ```sh
 cat <<TOML > ~/re4-build/re4_usa.toml
@@ -58,11 +64,11 @@ project_name = "Nightjar"
 input_game_dir = "$HOME/Documents/re4_mac"
 output_dir = "$HOME/re4-build/salida"
 runtime_source_dir = "$HOME/re4-build/Resident-Evil-4-macos/runtime"
-symbols_csv = "/path/to/your/symbols_g4be08.csv"
+symbols_csv = "$HOME/re4-build/symbols_g4be08.csv"
 TOML
 ```
 
-> **Note:** the shell replaces `$HOME` with your user path when you run this command. Only `symbols_csv` must be edited.
+> **Note:** the shell replaces `$HOME` with your user path when you run this command.
 
 ### Step 4: Recompile the Game Code
 
@@ -96,3 +102,4 @@ See `LICENSE` and `LEGAL.md`.
 This copy removes the decompilation, screenshots, and icons from the original repository.
 
 <!-- NJ_README_FIX -->
+<!-- NJ_SYMBOLS -->

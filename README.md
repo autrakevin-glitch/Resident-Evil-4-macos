@@ -1,4 +1,4 @@
-# Resident Evil 4 (Nightjar) on Apple Silicon macOS
+# Nightjar on Apple Silicon macOS
 
 Experimental branch based on [Resident-Evil-4-Native-Port](https://github.com/st4rwhx/Resident-Evil-4-Native-Port).
 
@@ -42,8 +42,8 @@ When finished, `~/Documents/re4_mac` should contain exactly these two folders:
 ```sh
 mkdir -p ~/re4-build/salida ~/re4-build/perfil
 cd ~/re4-build
-git clone https://github.com/autrakevin-glitch/Resident-Evil-4-macos.git
-cd Resident-Evil-4-macos
+git clone https://github.com/autrakevin-glitch/nightjar-macos.git
+cd nightjar-macos
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build -j 4
 ```
@@ -53,7 +53,7 @@ cmake --build build -j 4
 `njrecomp` needs a symbol list. This generates it from the file published in the original Nightjar repository (the names come from a debug build, so some do not match the retail disc):
 
 ```sh
-python3 ~/re4-build/Resident-Evil-4-macos/tools/make_symbols.py ~/re4-build/symbols_g4be08.csv
+python3 ~/re4-build/nightjar-macos/tools/make_symbols.py ~/re4-build/symbols_g4be08.csv
 ```
 
 Then create `~/re4-build/re4_usa.toml`:
@@ -63,7 +63,7 @@ cat <<TOML > ~/re4-build/re4_usa.toml
 project_name = "Nightjar"
 input_game_dir = "$HOME/Documents/re4_mac"
 output_dir = "$HOME/re4-build/salida"
-runtime_source_dir = "$HOME/re4-build/Resident-Evil-4-macos/runtime"
+runtime_source_dir = "$HOME/re4-build/nightjar-macos/runtime"
 symbols_csv = "$HOME/re4-build/symbols_g4be08.csv"
 TOML
 ```
@@ -73,7 +73,7 @@ TOML
 ### Step 4: Recompile the Game Code
 
 ```sh
-cd ~/re4-build/Resident-Evil-4-macos
+cd ~/re4-build/nightjar-macos
 ./build/recomp/njrecomp ~/re4-build/re4_usa.toml
 ```
 
@@ -103,3 +103,4 @@ This copy removes the decompilation, screenshots, and icons from the original re
 
 <!-- NJ_README_FIX -->
 <!-- NJ_SYMBOLS -->
+<!-- NJ_RENAME -->

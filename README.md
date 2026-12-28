@@ -1,46 +1,48 @@
-# Resident Evil 4 (Nightjar) en macOS con Apple Silicon
+# Resident Evil 4 (Nightjar) on Apple Silicon macOS
 
-Rama experimental basada en [Resident-Evil-4-Native-Port](https://github.com/st4rwhx/Resident-Evil-4-Native-Port).
+Experimental branch based on [Resident-Evil-4-Native-Port](https://github.com/st4rwhx/Resident-Evil-4-Native-Port).
 
-No incluye el juego ni código generado a partir de tu disco. Necesitas tu propia copia.
-Proyecto no afiliado a Capcom ni a Nintendo.
+This repository does not include the game or any code generated from your disc. You must provide your own copy.
+Not affiliated with Capcom or Nintendo.
 
-## Estado
+## Status
 
-Probado en un MacBook Pro M1 de 8 GB:
+Tested on an M1 MacBook Pro (8 GB):
 
-- El motor y el recompilador compilan desde esta rama.
-- En una compilación local (no desde este clon), el juego arranca a 30 fps, su ritmo original.
-- El teclado responde en esa compilación, todavía con fallos. El ratón no está verificado.
-- Gráficos: OpenGL 4.1, que macOS ejecuta sobre Metal.
+- The runtime and recompiler build from this branch.
+- In a local build (not from this clean clone), the game boots at 30 fps, its original frame rate.
+- Keyboard input responds in that build, though it still has issues. Mouse input is not yet verified.
+- Graphics: OpenGL 4.1, running over Metal on macOS.
 
-Sin verificar: generar y arrancar el juego desde un clon limpio.
+Unverified: generating and booting the game from a clean clone.
 
-## Limitaciones
+## Limitations
 
-- El enganche del teclado solo vale para el `main.dol` USA comercial
-  (SHA-1 `5aa5385172d976aa1d9348553b1a3fbc2f5d9622`), en `0x8007B9B8`.
-- Se probó con código generado usando símbolos del prototipo debug. Con símbolos
-  correctos las llamadas pueden ser directas y el enganche dejaría de actuar;
-  en ese caso hay que añadir `PADRead` a `hle_natives`.
+- The keyboard hook currently applies only to the retail USA `main.dol`
+  (SHA-1 `5aa5385172d976aa1d9348553b1a3fbc2f5d9622`), at `0x8007B9B8`.
+- It was tested with code generated using symbols from the debug prototype. With accurate
+  symbols, calls may be direct and the hook would no longer trigger; in that case,
+  `PADRead` needs to be added to `hle_natives`.
 
-## Compilar el motor
+## Building the Engine
 
-Requiere las Command Line Tools de Xcode y CMake.
+Requires Xcode Command Line Tools and CMake.
 
-    cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
-    cmake --build build -j 4
+```sh
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build -j 4
+```
 
-## Configuración
+## Configuration
 
-`config/re4_usa.example.toml` es una plantilla. Cambia las rutas por las tuyas.
-El archivo de símbolos no se incluye.
+`config/re4_usa.example.toml` is a template. Update the paths to match your setup.
+The symbol file is not included.
 
-## Créditos
+## Credits
 
-- [st4rwhx](https://github.com/st4rwhx): Nightjar, el port original.
-- [adonis-singh](https://github.com/adonis-singh/re4): la decompilación en la que se basa.
+- [st4rwhx](https://github.com/st4rwhx): Nightjar, the original port.
+- [adonis-singh](https://github.com/adonis-singh/re4): the decompilation it is based on.
 
-Consulta `LICENSE` y `LEGAL.md`.
+See `LICENSE` and `LEGAL.md`.
 
-Esta copia retira la decompilación, las capturas y los iconos del repositorio original.
+This copy removes the decompilation, screenshots, and icons from the original repository.

@@ -43,6 +43,7 @@ using namespace nj::obf_litteraux;   // "texte"_g : chiffre dans le binaire
 #include <mutex>
 #include <thread>
 #include <unordered_map>
+#include <unordered_set>
 
 #include "runtime/env.h"
 #include "runtime/njprof.h"
@@ -83,6 +84,31 @@ bool affordable(double elapsed) {
     return s_period < 1.0 / 28.5 && elapsed + s_render_s + s_parse_s < s_period * 0.95;
 }
 
+// Average of the last 9 intervals without the 2 longest and the 2 shortest. One late picture, usually made up for by
+// the next one, must not make the guard above believe that the game runs below 30 and drop the in-between pictures; a
+// real slowdown shows within a few pictures. NJ_FI_PERIOD=0: moving average, as before.
+void update_period(double dt) {
+    static const bool old_rule = [] {
+        const char* e = NJ_ENV("NJ_FI_PERIOD");
+        return e && e[0] == '0';
+    }();
+    if (old_rule) {
+        s_period = s_period * 0.8 + dt * 0.2;
+        return;
+    }
+    static std::array<double, 9> last = [] {
+        std::array<double, 9> a;
+        a.fill(1.0 / 30.0);
+        return a;
+    }();
+    static size_t at = 0;
+    last[at] = dt;
+    at = (at + 1) % last.size();
+    std::array<double, 9> v = last;
+    std::sort(v.begin(), v.end());
+    s_period = (v[2] + v[3] + v[4] + v[5] + v[6]) / 5.0;
+}
+
 void timed_render(FrameRenderer* r) {
     const auto t0 = Clock::now();
     r->draw_frame(s_b);
@@ -94,6 +120,7 @@ void timed_render(FrameRenderer* r) {
 
 struct DrawInfo {
     uint64_t sig;     // forme + etat du nuanceur + textures
+    uint64_t full, loose;   // sig as analyzed, and without the texture addresses (see relax_orphans)
     float t[3];       // translation de la matrice (espace vue) ; 0 sans matrice deportee
     bool mtx;         // matrice deportee sur le nuanceur (xf_gpu)
     bool persp;       // en projection perspective (la scene 3D)
@@ -114,12 +141,64 @@ bool in_sig(uint32_t r) {
 
 uint64_t mix64(uint64_t h, uint64_t v) { return (h ^ v) * 1099511628211ull; }
 
-uint64_t state_hash() {
+uint64_t whole_state_hash() {
     uint64_t h = 1469598103934665603ull;
     for (uint32_t r = 0; r < 256; ++r)
         if (in_sig(r))
             h = mix64(h, s_bp[r]);
     return h;
+}
+
+// Only what the draw really uses: active TEV and indirect stages, and the texture units they read. A register left
+// behind by another effect (texture of an unused unit, fog parameter, place in texture memory) may change on every
+// picture; with it in the signature, no draw of the scene finds its partner and the in-between picture is refused.
+// Same choice as GetShaderHash (program) and renderer_gl.cpp (used_units).
+uint64_t used_state_hash(bool addresses) {
+    uint64_t h = 1469598103934665603ull;
+    const uint32_t gen = s_bp[0x00];
+    const uint32_t stages = ((gen >> 10) & 0xF) + 1, indirect = std::min((gen >> 16) & 7, 4u);
+    h = mix64(h, gen & 0xFFFFFF);
+    uint32_t units = 0;
+    for (uint32_t s = 0; s < stages; ++s) {
+        const uint32_t order = (s_bp[0x28 + s / 2] >> (12 * (s & 1))) & 0x3FF;
+        h = mix64(h, order);
+        h = mix64(h, s_bp[0xC0 + 2 * s]);
+        h = mix64(h, s_bp[0xC1 + 2 * s]);
+        if (indirect)
+            h = mix64(h, s_bp[0x10 + s]);
+        if (order & 0x40)
+            units |= 1u << (order & 7);
+    }
+    for (uint32_t r = 0; r < 8; ++r)
+        h = mix64(h, r < (stages + 1) / 2 ? s_bp[0xF6 + r] : (s_bp[0xF6 + r] & 0xF));
+    if (indirect) {
+        h = mix64(h, s_bp[0x27]);
+        for (uint32_t k = 0; k < indirect; ++k)
+            units |= 1u << ((s_bp[0x27] >> (6 * k)) & 7);
+    }
+    for (uint32_t u = 0; u < 8; ++u) {
+        if (!(units & (1u << u)))
+            continue;
+        const uint32_t base = (u < 4 ? 0x80 : 0xA0) + (u & 3);
+        h = mix64(h, u);
+        h = mix64(h, s_bp[base]);          // filters
+        h = mix64(h, s_bp[base + 0x04]);   // levels
+        h = mix64(h, s_bp[base + 0x08]);   // size, format
+        if (addresses)
+            h = mix64(h, s_bp[base + 0x14]);
+        h = mix64(h, s_bp[base + 0x18]);   // palette
+    }
+    h = mix64(h, s_bp[0xF1] & 0x00F00000);   // fog type
+    return mix64(h, s_bp[0xF3] & 0x00FF0000);   // alpha test, without the references
+}
+
+// NJ_FI_SIG=0: every register, as before.
+uint64_t state_hash() {
+    static const bool whole = [] {
+        const char* e = NJ_ENV("NJ_FI_SIG");
+        return e && e[0] == '0';
+    }();
+    return whole ? whole_state_hash() : used_state_hash(true);
 }
 
 uint64_t draw_shape_key(const GxOp& c) {
@@ -150,7 +229,7 @@ void analyze(const std::vector<GxOp>& f, std::vector<DrawInfo>& out, std::vector
     projs.clear();
     out.reserve(f.size() / 8 + 16);
     bool ortho = s_ortho_carry;
-    uint64_t sh = state_hash();
+    uint64_t sh = state_hash(), sl = used_state_hash(false);
     bool dirty = false;
     for (uint32_t i = 0; i < (uint32_t) f.size(); ++i) {
         const GxOp& c = f[i];
@@ -170,10 +249,13 @@ void analyze(const std::vector<GxOp>& f, std::vector<DrawInfo>& out, std::vector
         } else if (c.type == GxOpKind::DrawPrimitive) {
             if (dirty) {
                 sh = state_hash();
+                sl = used_state_hash(false);
                 dirty = false;
             }
             DrawInfo d{};
-            d.sig = mix64(draw_shape_key(c), sh);
+            const uint64_t shape = draw_shape_key(c);
+            d.sig = d.full = mix64(shape, sh);
+            d.loose = mix64(shape, sl);
             d.mtx = c.xf_gpu;
             d.persp = !ortho;
             if (c.xf_gpu) {
@@ -400,6 +482,41 @@ bool same_mesh(const GxOp& a, const GxOp& b) {
     return true;
 }
 
+// A texture the game rewrites on every picture (shadow, reflection) often lives in two buffers used in turn: every draw
+// that reads it changes signature each time. Draws left without a namesake in the other picture are compared again
+// without the texture addresses; the others keep the strict signature. NJ_FI_SIG=0 or 1: strict only.
+void relax_orphans() {
+    for (auto* v : {&s_info_a, &s_info_b})
+        for (DrawInfo& d : *v)
+            d.sig = d.full;
+    static const bool strict = [] {
+        const char* e = NJ_ENV("NJ_FI_SIG");
+        return e && (e[0] == '0' || e[0] == '1');
+    }();
+    if (strict)
+        return;
+    std::unordered_set<uint64_t> in_a, in_b;
+    in_a.reserve(s_info_a.size());
+    for (const DrawInfo& d : s_info_a)
+        if (d.persp)
+            in_a.insert(d.full);
+    bool orphan = false;
+    for (const DrawInfo& d : s_info_b)
+        orphan = orphan || (d.persp && !in_a.count(d.full));
+    if (!orphan)
+        return;
+    in_b.reserve(s_info_b.size());
+    for (const DrawInfo& d : s_info_b)
+        if (d.persp)
+            in_b.insert(d.full);
+    for (DrawInfo& d : s_info_a)
+        if (d.persp && !in_b.count(d.full))
+            d.sig = d.loose;
+    for (DrawInfo& d : s_info_b)
+        if (d.persp && !in_a.count(d.full))
+            d.sig = d.loose;
+}
+
 Verdict build_slots() {
     s_mtx.clear();
     s_vtx.clear();
@@ -408,6 +525,7 @@ Verdict build_slots() {
     Verdict v;
     if (!s_have_a || s_info_a.empty() || s_info_b.empty())
         return v;
+    relax_orphans();
     std::unordered_map<uint64_t, std::vector<uint32_t>> a_by_sig;
     for (uint32_t i = 0; i < (uint32_t) s_info_a.size(); ++i)
         if (s_info_a[i].persp)
@@ -746,7 +864,7 @@ void interp_new_frame(std::vector<GxOp>& frame, FrameRenderer* r, double parse_s
         const double dt = std::chrono::duration<double>(now - s_b_at).count();
         // Moyenne glissante, bornee : une pause (chargement) ne doit pas etirer la suivante.
         if (!test_mode() && dt > 0.005 && dt < 0.2)
-            s_period = s_period * 0.8 + dt * 0.2;
+            update_period(dt);
     }
     s_a.swap(s_b);
     s_b.swap(frame);

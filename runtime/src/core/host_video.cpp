@@ -116,7 +116,8 @@ bool host_video_open(HostVideo &hv) {
   NJ_LOG << "[GL] " << (const char *)glGetString(GL_RENDERER) << " | " << (const char *)glGetString(GL_VERSION)
            << std::endl;
   // NJ_NOVSYNC=1 : la boucle hote ne suit plus le rafraichissement de l'ecran.
-  SDL_GL_SetSwapInterval(NJ_ENV("NJ_NOVSYNC") ? 0 : 1);
+  // Otherwise the saved V-Sync setting applies from the start.
+  SDL_GL_SetSwapInterval(!NJ_ENV("NJ_NOVSYNC") && Config::get().vsync_on ? 1 : 0);
 
 #if defined(__APPLE__) && defined(SDL_VIDEO_DRIVER_UIKIT)
   {   // framebuffer de la fenetre iOS

@@ -34,6 +34,7 @@ using NjGuestFn = void (*)(nj::runtime::GuestCpu&);
 void nj_wii_PlWepLockCtrl(nj::runtime::GuestCpu&, NjGuestFn);
 void nj_wii_getMarkerPos(nj::runtime::GuestCpu&, NjGuestFn);
 void nj_wii_getPitch(nj::runtime::GuestCpu&, NjGuestFn);
+void nj_dvd_CompareDiskID(nj::runtime::GuestCpu&, NjGuestFn);
 void nj_wii_drawLaserSight(nj::runtime::GuestCpu&, NjGuestFn);
 void nj_wii_PlWepHitCheck2(nj::runtime::GuestCpu&, NjGuestFn);
 
@@ -135,6 +136,7 @@ void usa_orig(GuestCpu& ctx) {
 using UsaWrap = void (*)(GuestCpu&, NjGuestFn);
 inline UsaWrap usa_wrap(uint32_t a) {
     switch (a) {
+        case 0x80077D74u: return &::nj_dvd_CompareDiskID;   // the island asks for disc 2, already mounted beside disc 1
         case 0x8014415Cu: return &::nj_wii_PlWepLockCtrl;
         case 0x8003E638u: return &::nj_wii_getMarkerPos;
         case 0x80143794u: return &::nj_wii_getPitch;

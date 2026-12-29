@@ -499,6 +499,21 @@ Verdict build_slots() {
             follow_camera(c);
             continue;
         }
+        // A rigid object that would have to travel far besides the camera movement is another copy of the same mesh (one
+        // tree culled, another one appearing): halfway between the two it shows up where there is nothing.
+        if (have_cam && c.xf_gpu && a.xf_gpu && c.geom_hash && c.geom_hash == a.geom_hash) {
+            float d2 = 0.0f;
+            for (int r = 0; r < 3; ++r) {
+                const float e = cam[r * 4] * a.xf_pos[3] + cam[r * 4 + 1] * a.xf_pos[7] + cam[r * 4 + 2] * a.xf_pos[11] +
+                                cam[r * 4 + 3] - c.xf_pos[r * 4 + 3];
+                d2 += e * e;
+            }
+            const float allowed = 250.0f + 0.01f * reach;
+            if (d2 > allowed * allowed) {
+                follow_camera(c);
+                continue;
+            }
+        }
         if (c.xf_gpu && a.xf_gpu) {
             if (!rot_close(c.xf_pos, a.xf_pos)) {
                 ++v.turned;

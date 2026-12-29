@@ -12,7 +12,7 @@
 // ses dessins a ceux de la nouvelle B, puis on dessine UNE image intermediaire a mi-chemin (t = 0,5) des
 // l'arrivee de B, et B elle-meme une demi-periode plus tard. Dans l'image intermediaire :
 //   - la scene 3D seulement : tout dessin en projection orthographique (interface, menus, textes) reste
-//     exactement comme dans B ;
+//     exactement comme dans B ; the interface drawn in perspective moves only when its pairing is certain (pair_flat) ;
 //   - un dessin est reconnu par sa forme ET l'etat du nuanceur et les textures qu'il utilise, puis apparie
 //     par distance (le premier candidat libre assez proche, sinon le plus proche des huit premiers) ;
 //   - la matrice modele-vue de chaque dessin (la camera y est comprise), ses normales, les sommets deja
@@ -44,6 +44,7 @@ using namespace nj::obf_litteraux;   // "texte"_g : chiffre dans le binaire
 #include <thread>
 
 #include "runtime/env.h"
+#include "runtime/log.h"
 #include "runtime/njprof.h"
 
 namespace nj::runtime::gx {
@@ -141,6 +142,7 @@ struct DrawInfo {
     float t[3];       // translation de la matrice (espace vue) ; 0 sans matrice deportee
     bool mtx;         // matrice deportee sur le nuanceur (xf_gpu)
     bool persp;       // en projection perspective (la scene 3D)
+    bool flat;        // drawn over the scene by the interface (see flat_draw); then persp is false
     uint32_t idx;     // rang de la commande dans l'image
 };
 std::vector<DrawInfo> s_info_a, s_info_b;
@@ -235,6 +237,25 @@ uint64_t draw_shape_key(const GxOp& c) {
     return h;
 }
 
+// The panels, letters and numbers of the interface (IDSystem: menus, load and save screen, inventory, HUD) are drawn with the
+// projection of the scene, so the projection does not tell them apart. They are the quads that ignore the depth buffer
+// (IdTexSet) and whose four normals are (0, 1, 0) (IdCommonTrans).
+bool flat_draw(const GxOp& c) {
+    static const bool off = [] {
+        const char* e = NJ_ENV("NJ_FI_FLAT");   // 0: treated like the scene, as before
+        return e && e[0] == '0';
+    }();
+    if (off || c.prim_type != 0x80 || (s_bp[0x40] & 1))
+        return false;
+    const auto& v = c.verts();
+    if (v.size() != 4)
+        return false;
+    for (const GxVertex& x : v)
+        if (!x.has_nrm || x.obj_norm[0] != 0.0f || !(x.obj_norm[1] > 0.0f) || x.obj_norm[2] != 0.0f)
+            return false;
+    return true;
+}
+
 bool covers_projection_type(const GxOp& c) {
     return c.type == GxOpKind::XFRegister && c.reg <= 0x1026 && (int) c.reg + (int) c.payload.size() > 0x1026;
 }
@@ -274,7 +295,8 @@ void analyze(const std::vector<GxOp>& f, std::vector<DrawInfo>& out, std::vector
             d.full = mix64(shape, sh);
             d.loose = mix64(shape, sl);
             d.mtx = c.xf_gpu;
-            d.persp = !ortho;
+            d.flat = !ortho && flat_draw(c);
+            d.persp = !ortho && !d.flat;
             if (c.xf_gpu) {
                 d.t[0] = c.xf_pos[3];
                 d.t[1] = c.xf_pos[7];
@@ -366,6 +388,7 @@ bool inverse3(const float* n, float inv[3][3]) {
 // Resultat de l'appariement : l'image est-elle fiable ?
 struct Verdict {
     unsigned draws = 0, matched = 0, turned = 0;
+    bool flat_sure = false;   // the interface is paired
     bool ok() const { return draws > 0 && matched * 2 >= draws && turned * 10 <= matched * 3; }
 };
 
@@ -613,6 +636,54 @@ bool same_mesh(const GxOp& a, const GxOp& b) {
     return true;
 }
 
+// Pairs the interface of both pictures: pair[j] is the draw of A that is draw j of B. Letters look all alike (one texture, one
+// quad), so the nearest one says nothing: when the rows of a list move up by one, each letter found its partner in another row
+// and was drawn halfway. The order in which they are drawn does tell them apart, as long as nothing came or went: the same
+// draws in the same order, none of them jumping to the place of another. Otherwise the whole interface is shown as the game drew it.
+bool pair_flat(std::vector<int>& pair) {
+    static std::vector<uint32_t> fa, fb;
+    fa.clear();
+    fb.clear();
+    for (uint32_t i = 0; i < (uint32_t) s_info_a.size(); ++i)
+        if (s_info_a[i].flat)
+            fa.push_back(i);
+    for (uint32_t j = 0; j < (uint32_t) s_info_b.size(); ++j)
+        if (s_info_b[j].flat)
+            fb.push_back(j);
+    if (fb.empty() || fa.size() != fb.size())
+        return false;
+    for (size_t k = 0; k < fb.size(); ++k) {
+        const DrawInfo& da = s_info_a[fa[k]];
+        const DrawInfo& db = s_info_b[fb[k]];
+        const GxOp& a = s_a[da.idx];
+        const GxOp& b = s_b[db.idx];
+        if (da.loose != db.loose || da.mtx != db.mtx || !same_mesh(a, b))
+            return false;
+        // How far it moved, as a part of its distance to the eye: a twentieth is about a tenth of the height of the picture.
+        float moved = 0.0f;
+        if (db.mtx) {
+            if (!rot_close(a.xf_pos, b.xf_pos))
+                return false;
+            moved = dist3(da.t, db.t) / std::max(1.0f, std::fabs(db.t[2]));
+        } else {   // usual case: the corners come already placed in front of the eye
+            const auto& va = a.verts();
+            const auto& vb = b.verts();
+            for (size_t i = 0; i < 4; ++i)
+                moved = std::max(moved, dist3(va[i].pos, vb[i].pos) / std::max(1.0f, std::fabs(vb[i].pos[2])));
+        }
+        // Another picture on it (a texture in turns): only if it hardly moved. Far: only what nothing else looks like.
+        if (da.full != db.full && moved > 0.02f)
+            return false;
+        if (moved > 0.05f)
+            for (size_t o = 0; o < fb.size(); ++o)
+                if (o != k && s_info_b[fb[o]].loose == db.loose)
+                    return false;
+    }
+    for (size_t k = 0; k < fb.size(); ++k)
+        pair[fb[k]] = (int) fa[k];
+    return true;
+}
+
 Verdict build_slots() {
     s_mtx.clear();
     s_vtx.clear();
@@ -632,7 +703,8 @@ Verdict build_slots() {
     std::vector<Ref> refs;   // dessins apparies avec matrice : repere du mouvement de la camera pour les lumieres
     float cam[12], cam_inv[3][3];
     bool have_cam = false;
-    const std::vector<int> paired = pair_instances(G, cam, have_cam);
+    std::vector<int> paired = pair_instances(G, cam, have_cam);
+    const bool flat_sure = v.flat_sure = pair_flat(paired);
     have_cam = have_cam && inverse3(cam, cam_inv);
     // A rigid draw without a usable partner (new on screen, state changed, crossed instance) must not stay at B while
     // the rest of the picture is halfway: that opens gaps in doors and walls for one picture. Its place in A is B seen
@@ -668,11 +740,11 @@ Verdict build_slots() {
     std::vector<uint32_t> first(G.start);   // members of A before this one are all used
     for (size_t j = 0; j < s_info_b.size(); ++j) {
         const DrawInfo& db = s_info_b[j];
-        if (!db.persp)
+        if (!db.persp && !(db.flat && flat_sure))
             continue;   // 2D (interface, menus, textes) : tel que dans B
         ++v.draws;
-        const uint32_t g = G.of_b[j], end = G.start[g + 1];
-        if (G.in_a(g) == 0) {
+        const uint32_t g = db.flat ? 0 : G.of_b[j], end = db.flat ? 0 : G.start[g + 1];
+        if (!db.flat && G.in_a(g) == 0) {
             follow_camera(s_b[db.idx]);
             continue;
         }
@@ -681,9 +753,9 @@ Verdict build_slots() {
         int best = paired[j] >= 0 ? paired[j] : -1;
         float best_d = 0.0f;
         unsigned looked = 0;
-        while (first[g] < end && used[G.list[first[g]]])
+        while (!db.flat && first[g] < end && used[G.list[first[g]]])
             ++first[g];
-        for (uint32_t k = first[g]; k < end; ++k) {
+        for (uint32_t k = db.flat ? end : first[g]; k < end; ++k) {
             const uint32_t i = G.list[k];
             if (paired[j] != kOldRule)
                 break;
@@ -716,7 +788,7 @@ Verdict build_slots() {
         }
         // A rigid object that would have to travel far besides the camera movement is another copy of the same mesh (one
         // tree culled, another one appearing): halfway between the two it shows up where there is nothing.
-        if (have_cam && c.xf_gpu && a.xf_gpu && c.geom_hash && c.geom_hash == a.geom_hash) {
+        if (!db.flat && have_cam && c.xf_gpu && a.xf_gpu && c.geom_hash && c.geom_hash == a.geom_hash) {
             float d2 = 0.0f;
             for (int r = 0; r < 3; ++r) {
                 const float e = cam[r * 4] * a.xf_pos[3] + cam[r * 4 + 1] * a.xf_pos[7] + cam[r * 4 + 2] * a.xf_pos[11] +
@@ -735,7 +807,8 @@ Verdict build_slots() {
                 follow_camera(c);
                 continue;
             }
-            refs.push_back({db.idx, a.xf_pos, c.xf_pos});
+            if (!db.flat)
+                refs.push_back({db.idx, a.xf_pos, c.xf_pos});
             if (std::memcmp(c.xf_pos, a.xf_pos, sizeof c.xf_pos) != 0 || std::memcmp(c.xf_nrm, a.xf_nrm, sizeof c.xf_nrm) != 0) {
                 MtxSlot s{&c, a.xf_pos, a.xf_nrm, {}, {}};
                 std::memcpy(s.orig_pos, c.xf_pos, sizeof s.orig_pos);
@@ -983,6 +1056,12 @@ void interp_new_frame(std::vector<GxOp>& frame, FrameRenderer* r, double parse_s
     // Une image intermediaire au moins doit tenir, sinon on montre B tel quel, sans retard.
     if (on && r && affordable(s_render_s) && s_have_a) {
         const Verdict v = build_slots();
+        static const bool log = NJ_ENV("NJ_FI_LOG") != nullptr;
+        if (log)
+            NJ_LOG << "[FI] draws=" << v.draws << " matched=" << v.matched << " turned=" << v.turned << " mixed=" << s_mtx.size() << '+'
+                   << s_vtx.size() << " interface="
+                   << std::count_if(s_info_b.begin(), s_info_b.end(), [](const DrawInfo& d) { return d.flat; })
+                   << (v.flat_sure ? " moves" : " as drawn") << std::endl;
         if (v.ok() && (!s_mtx.empty() || !s_vtx.empty() || !s_proj.empty() || !s_light.empty())) {
             snapshot_state();   // B repartira de la fin de A
             apply(0.5f);

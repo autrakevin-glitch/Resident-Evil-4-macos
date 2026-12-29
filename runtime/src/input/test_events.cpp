@@ -1,7 +1,8 @@
 // NJ_TEST_EVENTS (NJ_DEVTOOLS): plays keys and mouse into SDL's own queue, to test the bindings and the F10 page in the real program
 // without touching the machine's keyboard. "s:WHAT[,s:WHAT...]", seconds after the first scene (or after the start with
 // NJ_TEST_EVENTS_START=1). WHAT, with the names of input.ini: E = short press, +E = hold, -E = let go, MA_WU / MA_WD = one notch,
-// *name = picture of the window with the menu (OpenGL), saved as name.bmp, @x;y = pointer to that fraction of the window, ~dx;dy = mouse movement.
+// *name = picture of the window with the menu (OpenGL), saved as name.bmp, @x;y = pointer to that fraction of the window, ~dx;dy = mouse movement,
+// !30 = records 30 pictures of the game (.dff, for FifoReplay).
 #include <SDL.h>
 
 #include <algorithm>
@@ -16,6 +17,7 @@
 #include "input/mouse_events.h"
 #include "input/mouse_turn.h"
 #include "runtime/env.h"
+#include "runtime/gx/fifo_record.h"
 #include "runtime/log.h"
 
 namespace nj::runtime::input {
@@ -70,6 +72,7 @@ void test_events_tick(SDL_Window* win) {
         const std::string& w = steps[next].what;
         NJ_LOG << "[Test] " << steps[next].at << " s: " << w << std::endl;
         if (w[0] == '*') { g_shot = w.substr(1) + ".bmp"; continue; }
+        if (w[0] == '!') { gx::rec::request(std::atoi(w.c_str() + 1)); continue; }   // !30: records 30 pictures (.dff)
         SDL_Event e{};
         float a = 0, b = 0;
         if (std::sscanf(w.c_str(), "@%f;%f", &a, &b) == 2 || std::sscanf(w.c_str(), "~%f;%f", &a, &b) == 2) {

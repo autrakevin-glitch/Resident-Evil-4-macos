@@ -23,11 +23,12 @@
 #include "runtime/gpu_select.h"
 
 #include "imgui.h"
-#include "backends/imgui_impl_opengl3.h"
 #include "backends/imgui_impl_sdl2.h"
 
 #include "common/gl.h"
 #include "../core/gl_backend.h"
+#include "../core/metal_native.h"
+#include "../core/ui_gpu.h"
 
 #include <SDL.h>
 
@@ -424,13 +425,7 @@ void init_imgui(SDL_Window *window) {
         c.SizePixels = px;
         io.Fonts->AddFontDefault(&c);
     }
-    ImGui_ImplSDL2_InitForOpenGL(window, SDL_GL_GetCurrentContext());
-#ifdef NJ_GLES
-    ImGui_ImplOpenGL3_Init("#version 300 es"_g);
-#else
-    if (nj::angle::on) ImGui_ImplOpenGL3_Init("#version 300 es"_g);
-    else ImGui_ImplOpenGL3_Init("#version 150"_g);
-#endif
+    nj::ui_gpu::imgui_init(window);
     if (prev) ImGui::SetCurrentContext(prev);
 }
 
@@ -566,16 +561,8 @@ void build_skin_textures() {
     auto up = [](int piece, nj::rmenu::Skin::Tex &t) {
         const nj::icons::Image *im = nj::ui_skin::piece(piece);
         if (!im) return;
-        GLuint id = 0;
-        glGenTextures(1, &id);
-        glBindTexture(GL_TEXTURE_2D, id);
-        glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, im->w, im->h, 0, GL_RGBA, GL_UNSIGNED_BYTE, im->rgba.data());
-        t.id = (ImTextureID)(intptr_t)id;
+        const ImTextureID id = nj::ui_gpu::make_texture(im->w, im->h, 4, im->rgba.data());
+        t.id = id;
         t.w = im->w;
         t.h = im->h;
     };
@@ -601,16 +588,8 @@ void build_skin_textures() {
         static nj::rmenu::GlyphFont gf;
         if (const nj::icons::Image *fi = nj::ui_skin::piece(us::FontAtlas))
             if (gf.build(fi->rgba.data(), fi->w, fi->h)) {
-                GLuint id = 0;
-                glGenTextures(1, &id);
-                glBindTexture(GL_TEXTURE_2D, id);
-                glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
-                glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-                glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-                glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-                glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-                glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, gf.tw, gf.th, 0, GL_RGBA, GL_UNSIGNED_BYTE, gf.pixels.data());
-                gf.tex = (ImTextureID)(intptr_t)id;
+                const ImTextureID id = nj::ui_gpu::make_texture(gf.tw, gf.th, 4, gf.pixels.data());
+                gf.tex = id;
                 gf.pixels.clear();
                 gf.pixels.shrink_to_fit();
                 g_skin.gfont = &gf;
@@ -627,16 +606,8 @@ const nj::rmenu::pv::Img &gun_img() {
         std::vector<unsigned char> px;
         int sz = 0;
         if (nj::runtime::input::touch::weapon_icon_rgba(0x23, px, sz) && sz > 0) {
-            GLuint id = 0;
-            glGenTextures(1, &id);
-            glBindTexture(GL_TEXTURE_2D, id);
-            glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
-            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-            glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, sz, sz, 0, GL_RGBA, GL_UNSIGNED_BYTE, px.data());
-            im.id = (ImTextureID)(intptr_t)id;
+            const ImTextureID id = nj::ui_gpu::make_texture(sz, sz, 4, px.data());
+            im.id = id;
             im.w = im.h = sz;
         }
     }
@@ -652,16 +623,8 @@ const nj::rmenu::pv::Atlas *touch_atlas() {
         std::vector<unsigned char> px;
         int w = 0, h = 0;
         if (nj::runtime::input::touch::overlay_atlas_rgba(px, w, h)) {
-            GLuint id = 0;
-            glGenTextures(1, &id);
-            glBindTexture(GL_TEXTURE_2D, id);
-            glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
-            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-            glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, px.data());
-            at.id = (ImTextureID)(intptr_t)id;
+            const ImTextureID id = nj::ui_gpu::make_texture(w, h, 4, px.data());
+            at.id = id;
             at.w = w;
             at.h = h;
             at.style_first = nj::runtime::input::touch::overlay_style_cell(0);
@@ -674,6 +637,12 @@ const nj::rmenu::pv::Atlas *touch_atlas() {
 GLuint g_shot_id[2] = {0, 0};
 void capture_shot(int which, int w, int h) {
     if (w <= 0 || h <= 0) return;
+    nj::rmenu::Skin::Tex &t = which ? g_skin.shot_live : g_skin.shot_before;
+    if (nj::runtime::metal_native::active()) {
+        static uint64_t made[2] = {0, 0};
+        if (nj::runtime::metal_native::capture(made[which], w, h)) t = {(ImTextureID)made[which], w, h};
+        return;
+    }
     nj_fbo(GL_FRAMEBUFFER, 0);
     const bool fresh = !g_shot_id[which];
     if (fresh) glGenTextures(1, &g_shot_id[which]);
@@ -685,7 +654,6 @@ void capture_shot(int which, int w, int h) {
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
     }
-    nj::rmenu::Skin::Tex &t = which ? g_skin.shot_live : g_skin.shot_before;
     t.id = (ImTextureID)(intptr_t)g_shot_id[which];
     t.w = w;
     t.h = h;
@@ -1050,8 +1018,7 @@ void menu_frame(SDL_Window *window) {
     ImGuiContext *prev = ImGui::GetCurrentContext();
     ImGui::SetCurrentContext(g_ctx);
 
-    ImGui_ImplOpenGL3_NewFrame();
-    ImGui_ImplSDL2_NewFrame();
+    nj::ui_gpu::imgui_new_frame();
     ImGui::NewFrame();
     const ImGuiIO &io = ImGui::GetIO();
     // Centre a la premiere ouverture, puis deplacable a la souris (barre de titre) : garde sa place
@@ -1625,7 +1592,7 @@ void menu_frame(SDL_Window *window) {
         g_show_fps = m_fps != 0;
         if (g_vsync != (m_vsync != 0)) {
             g_vsync = m_vsync != 0;
-            SDL_GL_SetSwapInterval(g_vsync ? 1 : 0);
+            nj::ui_gpu::set_vsync(g_vsync);
         }
         if (quit) set_open(false);
     }
@@ -1639,9 +1606,7 @@ void menu_frame(SDL_Window *window) {
         set_open(false);
 #endif
     ImGui::Render();
-    nj_fbo(GL_FRAMEBUFFER, 0);
-    glViewport(0, 0, dw, dh);
-    ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
+    nj::ui_gpu::imgui_render(ImGui::GetDrawData(), dw, dh);
     ImGui::SetCurrentContext(prev);
 }
 
@@ -1660,33 +1625,26 @@ struct SaveCard {
     int room = -1;   // salle (fiche .info du coeur), -1 inconnue
 };
 std::vector<SaveCard> s_home_saves;
-std::vector<std::pair<int, GLuint>> s_home_thumbs;   // emplacement -> texture de l'image de la sauvegarde (bh4_dataNN.thumb)
+std::vector<std::pair<int, ImTextureID>> s_home_thumbs;   // emplacement -> texture de l'image de la sauvegarde (bh4_dataNN.thumb)
 
-// PPM P6 ecrit par le coeur (port/njgfx port_save_thumb) -> texture GL ; 0 si absent.
-GLuint home_load_thumb(const std::string &path) {
+// PPM P6 ecrit par le coeur (port/njgfx port_save_thumb) -> texture ; 0 si absent.
+ImTextureID home_load_thumb(const std::string &path) {
     FILE *f = std::fopen(path.c_str(), "rb");
     if (!f) return 0;
     int w = 0, h = 0, mx = 0;
     char magic[3] = {};
-    GLuint tex = 0;
+    ImTextureID tex = 0;
     if (std::fscanf(f, "%2s %d %d %d", magic, &w, &h, &mx) == 4 && magic[0] == 'P' && magic[1] == '6' && w > 0 && h > 0 && w <= 1024 && h <= 1024) {
         std::fgetc(f);
         std::vector<unsigned char> px((size_t)w * h * 3);
         if (std::fread(px.data(), 1, px.size(), f) == px.size()) {
-            glGenTextures(1, &tex);
-            glBindTexture(GL_TEXTURE_2D, tex);
-            glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
-            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-            glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB, w, h, 0, GL_RGB, GL_UNSIGNED_BYTE, px.data());
+            tex = nj::ui_gpu::make_texture(w, h, 3, px.data());
         }
     }
     std::fclose(f);
     return tex;
 }
-GLuint home_thumb_of(int slot) {
+ImTextureID home_thumb_of(int slot) {
     for (const auto &t : s_home_thumbs) if (t.first == slot) return t.second;
     return 0;
 }
@@ -1695,7 +1653,7 @@ GLuint home_thumb_of(int slot) {
 // (src/game/card.cpp : magie 0x116 a +4, OSCalendarTime a +8, difficulte +0x3D, temps de jeu en secondes +0x48).
 void home_read_saves() {
     s_home_saves.clear();
-    for (auto &t : s_home_thumbs) glDeleteTextures(1, &t.second);
+    for (auto &t : s_home_thumbs) nj::ui_gpu::drop_texture(t.second);
     s_home_thumbs.clear();
     const std::string dir = nj::native::saves_dir();
     if (dir.empty()) return;
@@ -1737,7 +1695,7 @@ void home_read_saves() {
         s_home_saves.push_back(c);
         std::string tp = p;
         tp.replace(tp.size() - 4, 4, ".thumb");
-        if (GLuint t = home_load_thumb(tp)) s_home_thumbs.push_back({i, t});
+        if (ImTextureID t = home_load_thumb(tp)) s_home_thumbs.push_back({i, t});
     }
     std::sort(s_home_saves.begin(), s_home_saves.end(), [](const SaveCard &a, const SaveCard &b) { return a.when > b.when; });
 }
@@ -1753,10 +1711,10 @@ std::string home_place(int room) {
 }
 // Logo du jeu (title.dat, t31 : TPL 480x117 IA8 a 0x0689c0), lu sur le disque du joueur, jamais embarque ; teinte du
 // jeu (255, 215, 165). Repli : premiere TPL 480x117 du fichier.
-GLuint s_logo_tex = 0;
+ImTextureID s_logo_tex = 0;
 bool s_logo_tried = false;
 int s_logo_w = 480, s_logo_h = 117;   // taille du logo compose (le « 4 » s'ajoute a droite du texte)
-GLuint home_logo() {
+ImTextureID home_logo() {
     if (s_logo_tried) return s_logo_tex;
     s_logo_tried = true;
     std::string dir = nj::native::saves_dir();
@@ -1852,25 +1810,18 @@ GLuint home_logo() {
     }
     if (cv.empty()) cv = px;
     s_logo_w = cw; s_logo_h = ch;
-    glGenTextures(1, &s_logo_tex);
-    glBindTexture(GL_TEXTURE_2D, s_logo_tex);
-    glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, cw, ch, 0, GL_RGBA, GL_UNSIGNED_BYTE, cv.data());
+    s_logo_tex = nj::ui_gpu::make_texture(cw, ch, 4, cv.data());
     return s_logo_tex;
 }
 // Logo + bandeau a un endroit : renvoie la boite du logo (pour le bandeau, dessine apres le rendu ImGui).
 struct LogoPlace { float cx = 0, bottom = 0, w = 0; bool on = false; };
 LogoPlace home_draw_logo(ImDrawList *dl, float x, float y, float w, float alpha) {
     LogoPlace lp;
-    const GLuint t = home_logo();
+    const ImTextureID t = home_logo();
     w *= (float)s_logo_w / 480.0f;   // le « 4 » s'ajoute a droite : le texte garde sa taille
     const float h = w * (float)s_logo_h / (float)s_logo_w;
 
-    if (t) dl->AddImage((ImTextureID)(intptr_t)t, ImVec2(x, y), ImVec2(x + w, y + h), ImVec2(0, 0), ImVec2(1, 1), IM_COL32(255, 255, 255, (int)(alpha * 255.0f)));
+    if (t) dl->AddImage(t, ImVec2(x, y), ImVec2(x + w, y + h), ImVec2(0, 0), ImVec2(1, 1), IM_COL32(255, 255, 255, (int)(alpha * 255.0f)));
     lp.cx = x + w * 0.5f; lp.bottom = y + h; lp.w = w; lp.on = t != 0;
     return lp;
 }
@@ -1973,8 +1924,7 @@ void title_home_frame(SDL_Window *window) {
     if (!g_ctx) init_imgui(window);
     ImGuiContext *prev = ImGui::GetCurrentContext();
     ImGui::SetCurrentContext(g_ctx);
-    ImGui_ImplOpenGL3_NewFrame();
-    ImGui_ImplSDL2_NewFrame();
+    nj::ui_gpu::imgui_new_frame();
     ImGui::NewFrame();
     const ImGuiIO &io = ImGui::GetIO();
     nj::ui_skin::poll();
@@ -2005,7 +1955,7 @@ void title_home_frame(SDL_Window *window) {
     if (page == 0) {
         if (!s_home_saves.empty()) {
             add(N_("Continue"), home_save_line(s_home_saves[0], false), true, kContinue);
-            items.back().img = (ImTextureID)(intptr_t)home_thumb_of(s_home_saves[0].slot);
+            items.back().img = home_thumb_of(s_home_saves[0].slot);
         }
         add(N_("New game"), "", false, kNew);
         if (!s_home_saves.empty()) add(N_("Load game"), "", false, kLoad);
@@ -2019,7 +1969,7 @@ void title_home_frame(SDL_Window *window) {
         for (const auto &c : s_home_saves) {
             rm::HomeItem it;
             it.label = home_save_line(c, true);
-            it.img = (ImTextureID)(intptr_t)home_thumb_of(c.slot);
+            it.img = home_thumb_of(c.slot);
             items.push_back(it);
             act.push_back(kSave);
             slot_of.push_back(c.slot);
@@ -2168,9 +2118,7 @@ void title_home_frame(SDL_Window *window) {
     ImGui::Render();
     int dw = 0, dh = 0;
     SDL_GL_GetDrawableSize(window, &dw, &dh);
-    nj_fbo(GL_FRAMEBUFFER, 0);
-    glViewport(0, 0, dw, dh);
-    ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
+    nj::ui_gpu::imgui_render(ImGui::GetDrawData(), dw, dh);
     if (logo.on) {   // bandeau « native / PORT BY AYANO » sous le logo, avec ses effets (touch_overlay.cpp)
         if (logo_at < 0.0) logo_at = now_t;
         const float sx = io.DisplaySize.x > 0 ? (float)dw / io.DisplaySize.x : 1.0f;
@@ -2234,8 +2182,7 @@ void fps_overlay_frame(SDL_Window *window) {
         }
     }
 
-    ImGui_ImplOpenGL3_NewFrame();
-    ImGui_ImplSDL2_NewFrame();
+    nj::ui_gpu::imgui_new_frame();
     ImGui::NewFrame();
 
     const ImGuiIO &io = ImGui::GetIO();
@@ -2255,9 +2202,7 @@ void fps_overlay_frame(SDL_Window *window) {
     ImGui::Render();
     int dw = 0, dh = 0;
     SDL_GL_GetDrawableSize(window, &dw, &dh);
-    nj_fbo(GL_FRAMEBUFFER, 0);
-    glViewport(0, 0, dw, dh);
-    ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
+    nj::ui_gpu::imgui_render(ImGui::GetDrawData(), dw, dh);
     ImGui::SetCurrentContext(prev);
 }
 
@@ -2268,8 +2213,7 @@ void prep_frame(SDL_Window *window) {
     if (!g_ctx) init_imgui(window);
     ImGuiContext *prev = ImGui::GetCurrentContext();
     ImGui::SetCurrentContext(g_ctx);
-    ImGui_ImplOpenGL3_NewFrame();
-    ImGui_ImplSDL2_NewFrame();
+    nj::ui_gpu::imgui_new_frame();
     ImGui::NewFrame();
     const ImGuiIO &io = ImGui::GetIO();
     ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x * 0.5f, io.DisplaySize.y * 0.5f), ImGuiCond_Always,
@@ -2313,9 +2257,7 @@ void prep_frame(SDL_Window *window) {
     ImGui::Render();
     int dw = 0, dh = 0;
     SDL_GL_GetDrawableSize(window, &dw, &dh);
-    nj_fbo(GL_FRAMEBUFFER, 0);
-    glViewport(0, 0, dw, dh);
-    ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
+    nj::ui_gpu::imgui_render(ImGui::GetDrawData(), dw, dh);
     ImGui::SetCurrentContext(prev);
 }
 

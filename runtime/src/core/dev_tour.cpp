@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <csignal>
 #include <cstring>
 #include <iterator>
 #include <cstdio>
@@ -27,7 +28,10 @@
 #include "runtime/cpu_context.h"
 #include "runtime/game_version.h"
 #include "runtime/env.h"
+#include "runtime/gx/fifo_record.h"
+#include "runtime/log.h"
 #include "runtime/perf_journal.h"
+#include "runtime/virtual_disc.h"
 
 #if defined(_WIN32)
 #ifndef WIN32_LEAN_AND_MEAN
@@ -99,7 +103,8 @@ std::string dir() {
     const DWORD n = GetEnvironmentVariableA("LOCALAPPDATA", d, sizeof d);
     return n && n < sizeof d ? std::string(d) + "/Nightjar" : std::string();
 #else
-    return nj::writable_path("");
+    const std::string d = nj::writable_path("");
+    return d.empty() ? "." : d;   // desktop: the folder it was started from
 #endif
 }
 
@@ -109,6 +114,7 @@ void note(const char *fmt, unsigned a = 0, unsigned b = 0, unsigned c = 0) {
     char s[96];
     std::snprintf(s, sizeof s, fmt, a, b, c);
     nj::perf::event(s);
+    NJ_LOG << "[Tour] " << s << std::endl;
 }
 
 void load_points() {
@@ -154,6 +160,10 @@ bool parse_tour() {
                     std::sscanf(opt.c_str() + 4, "%f,%f,%f,%f,%f,%f,%f", &st.cam[0], &st.cam[1], &st.cam[2], &st.cam[3], &st.cam[4], &st.cam[5], &st.cam[6]) == 7)
                     st.has_cam = true;
             const uint16_t room = (uint16_t)std::strtoul(w.c_str() + 1, nullptr, 16);
+            if (room >= 0x300 && !nj::runtime::DiscView::get().has_second()) {   // the island is on disc 2
+                note("tour r%03x : disc 2 is not mounted, room left out", room);
+                continue;
+            }
             if (!T.points.count(room)) {   // point jamais appris : zeros = « entree par defaut » (room_jmp.cpp setNextPos : drapeau 1 absent -> 0)
                 T.points[room] = Point{0.f, 0.f, 0.f, 0.f};
                 note("tour r%03x : entree par defaut (point jamais appris)", room);
@@ -281,6 +291,22 @@ void tour_tick() {
     const uint32_t g = c->mmu.read32(ga(0x80314BC8u));   // Global *pG
     if (g < 0x80000000u || g >= 0x81800000u) return;
     const uint16_t room = c->mmu.read16(g + pg(0x4F9C));
+    if (game_version() == GameVersion::Usa) {
+        // The disc screen of the game (cDvd::ErrCheck, state of the drive kept in the cDvd object) never goes away alone:
+        // say where it came from and close, instead of leaving the window there.
+        static Clock::time_point since_ok = Clock::now();
+        const int32_t state = (int32_t)c->mmu.read32(0x80279DB8u + 11600);
+        const bool bad = state == -1 || state == 4 || state == 5 || state == 6 || state == 11;
+        if (!bad) since_ok = Clock::now();
+        static bool closing = false;
+        if (bad && !closing && since(since_ok) > 2.0) {
+            closing = true;
+            NJ_ERR << "[Tour] disc error screen (drive state " << state << ") : room " << std::hex << room << ", going to "
+                   << c->mmu.read16(g + 0x28) << std::dec << ". Closing." << std::endl;
+            std::raise(SIGTERM);
+            return;
+        }
+    }
     const auto ctx = nj::runtime::input::re4_context_read();
     const bool play = ctx.mode == nj::runtime::input::Re4Mode::Gameplay && ctx.player && ctx.fade < 0.05f;
     const uint32_t ppl = c->mmu.read32(ga(0x803159F4u));   // cPlayer *pPL
@@ -400,6 +426,7 @@ void tour_tick() {
             std::filesystem::create_directories(dir() + "/shots", ec);
             std::lock_guard<std::mutex> l(g_shot_mu);
             g_shot_path = dir() + nm;
+            if (NJ_ENV("NJ_TOUR_RECORD")) nj::runtime::gx::rec::request(6);   // and a recording of each room (FifoReplay)
         }
         if (since(T.t_state) >= s.secs || room != s.room) {
             prof_report(s.room);

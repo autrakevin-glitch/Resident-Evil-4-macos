@@ -35,6 +35,7 @@
 #include "runtime/hw/hw.h"
 #include "runtime/perf_journal.h"
 #include "runtime/report.h"
+#include "../core/metal_native.h"
 #include "common/gl.h"
 
 using namespace nj::runtime;
@@ -702,7 +703,8 @@ static void RenderStage() {
 
     if (s_host_window) {
         if (g_renderer == nullptr) {
-            g_renderer = nj::runtime::gx::make_gl_renderer();
+            g_renderer = nj::runtime::metal_native::active() ? nj::runtime::metal_native::make_renderer()
+                                                             : nj::runtime::gx::make_gl_renderer();
             g_renderer->attach(nullptr);
         }
         if (g_renderer) {
@@ -720,8 +722,10 @@ static void RenderStage() {
             // Journal de performance chiffre (perf_journal.h) : chaque image, build de diffusion compris.
             {
                 static const bool started = [] {
-                    nj::perf::session_start((const char*)glGetString(GL_RENDERER));
-                    nj::report::set_gpu((const char*)glGetString(GL_RENDERER), (const char*)glGetString(GL_VERSION));
+                    const bool metal = nj::runtime::metal_native::active();
+                    const char* gpu = metal ? nj::runtime::metal_native::device_name() : (const char*)glGetString(GL_RENDERER);
+                    nj::perf::session_start(gpu);
+                    nj::report::set_gpu(gpu, metal ? "Metal" : (const char*)glGetString(GL_VERSION));
                     return true;
                 }();
                 (void)started;
@@ -912,7 +916,8 @@ void gx_native_pump() {
         if (!s_host_window)
             continue;
         if (g_renderer == nullptr) {
-            g_renderer = nj::runtime::gx::make_gl_renderer();
+            g_renderer = nj::runtime::metal_native::active() ? nj::runtime::metal_native::make_renderer()
+                                                             : nj::runtime::gx::make_gl_renderer();
             g_renderer->attach(nullptr);
         }
         if (trace && (g_st_frames % 60 == 1))

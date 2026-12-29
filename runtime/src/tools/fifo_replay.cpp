@@ -28,6 +28,8 @@
 #include <utility>
 #include <SDL.h>
 #include "common/gl.h"
+#include "core/gl_backend.h"
+#include "core/metal_native.h"
 
 #include <algorithm>
 #include <chrono>
@@ -246,7 +248,11 @@ static void replay_prof_stop() {}
 
 // Fenetre cachee et contexte OpenGL 3.2 core (RGBA 8 bits, profondeur 24, gabarit 8) : le
 // rejoueur n'affiche rien, il ecrit des images. nullptr en cas d'echec (message ecrit).
+// NJ_GRAPHICS chooses the renderer as in the game: opengl, metal (OpenGL ES through ANGLE), metal-native (no GL at all).
 static SDL_Window *open_hidden_gl(SDL_GLContext &ctx) {
+  const bool angle = nj::runtime::gl_backend_want_metal();
+  if (angle && !nj::runtime::gl_backend_prepare_metal())
+    return nullptr;
   if (SDL_Init(SDL_INIT_VIDEO) < 0) {
     std::cerr << "SDL : " << SDL_GetError() << "\n";
     return nullptr;
@@ -258,6 +264,10 @@ static SDL_Window *open_hidden_gl(SDL_GLContext &ctx) {
       {SDL_GL_DEPTH_SIZE, 24}, {SDL_GL_STENCIL_SIZE, 8}};
   for (const auto &[attr, value] : kAttrs)
     SDL_GL_SetAttribute(attr, value);
+  if (angle) {
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_ES);
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 0);
+  }
   SDL_Window *w = SDL_CreateWindow("FifoReplay", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, 640, 480,
                                    SDL_WINDOW_OPENGL | SDL_WINDOW_HIDDEN);
   ctx = w ? SDL_GL_CreateContext(w) : nullptr;
@@ -265,7 +275,7 @@ static SDL_Window *open_hidden_gl(SDL_GLContext &ctx) {
     std::cerr << "fenetre GL : " << SDL_GetError() << "\n";
     return nullptr;
   }
-  if (!gladLoadGLLoader(reinterpret_cast<GLADloadproc>(SDL_GL_GetProcAddress))) {
+  if (!nj::runtime::gl_backend_load(angle)) {
     std::cerr << "chargeur GL (glad) en echec\n";
     return nullptr;
   }
@@ -284,18 +294,43 @@ static Efb make_efb(int S) {
   glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
   for (GLenum f : {GL_TEXTURE_MIN_FILTER, GL_TEXTURE_MAG_FILTER})
     glTexParameteri(GL_TEXTURE_2D, f, GL_LINEAR);
-  glGenRenderbuffers(1, &e.depth);
-  glBindRenderbuffer(GL_RENDERBUFFER, e.depth);
-  glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH_COMPONENT24, w, h);
+  if (nj::angle::on) {   // as host_video.cpp does: the renderer reads the depth from a texture
+    nj::angle::efb_depth_tex = e.depth = nj_new_tex();
+    nj_tex2d(e.depth);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH_COMPONENT24, w, h, 0, GL_DEPTH_COMPONENT, GL_UNSIGNED_INT, nullptr);
+    nj_tex_filter(GL_NEAREST);
+  } else {
+    glGenRenderbuffers(1, &e.depth);
+    glBindRenderbuffer(GL_RENDERBUFFER, e.depth);
+    glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH_COMPONENT24, w, h);
+  }
   glGenFramebuffers(1, &e.fbo);
   glBindFramebuffer(GL_FRAMEBUFFER, e.fbo);
   glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, e.color, 0);
-  glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, e.depth);
+  if (nj::angle::on) glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D, e.depth, 0);
+  else glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, e.depth);
   if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {
     std::cerr << "EFB incomplet\n";
     e.fbo = 0;
   }
   return e;
+}
+
+// The EFB as glReadPixels gives it: RGBA, first line at the bottom.
+static bool read_efb(const Efb &efb, bool native, int w, int h, std::vector<uint8_t> &out) {
+  out.resize((size_t)w * h * 4);
+  if (native) {
+    std::vector<uint8_t> top;
+    int tw = 0, th = 0;
+    if (!nj::runtime::metal_native::efb_read(top, tw, th) || tw != w || th != h) return false;
+    for (int y = 0; y < h; ++y)
+      std::memcpy(&out[(size_t)y * w * 4], &top[(size_t)(h - 1 - y) * w * 4], (size_t)w * 4);
+    return true;
+  }
+  glBindFramebuffer(GL_READ_FRAMEBUFFER, efb.fbo);
+  glPixelStorei(GL_PACK_ALIGNMENT, 1);
+  glReadPixels(0, 0, w, h, GL_RGBA, GL_UNSIGNED_BYTE, out.data());
+  return true;
 }
 
 int main(int argc, char **argv) {
@@ -356,10 +391,15 @@ int main(int argc, char **argv) {
 
   // --- hote GL ---------------------------------------------------------
   SDL_GLContext ctx_gl = nullptr;
-  SDL_Window *win = open_hidden_gl(ctx_gl);
-  if (!win)
+  const bool native = nj::runtime::metal_native::wanted();
+  static int no_window;   // the pump only checks that a window is bound
+  SDL_Window *win = native ? nullptr : open_hidden_gl(ctx_gl);
+  if (native ? !nj::runtime::metal_native::open_offscreen() : !win) {
+    std::cerr << "no renderer\n";
     return 2;
-  std::cout << "[GL] " << (const char *)glGetString(GL_RENDERER) << std::endl;
+  }
+  std::cout << "[GL] " << (native ? nj::runtime::metal_native::device_name() : (const char *)glGetString(GL_RENDERER))
+            << std::endl;
 
   // NJ_IRES=<S> : EFB a S fois la resolution (comme le jeu), image reduite par moyenne a 640 x 480
   // avant ecriture, pour rester comparable a la reference Dolphin en 1x.
@@ -372,8 +412,8 @@ int main(int argc, char **argv) {
         nj::runtime::gfx::g_hd_environment = nj::runtime::gfx::g_hd_items = nj::runtime::gfx::g_hd_weapons =
             nj::runtime::gfx::g_hd_case = nj::runtime::gfx::g_hd_hud = 1;
   nj::runtime::gfx::g_scale = S;
-  const Efb efb = make_efb(S);
-  if (!efb.fbo)
+  const Efb efb = native ? Efb{} : make_efb(S);
+  if (!native && !efb.fbo)
     return 2;
 
   // --- etat invite ------------------------------------------------------
@@ -388,7 +428,7 @@ int main(int argc, char **argv) {
   nj::runtime::g_guest = &ctx;
   nj::runtime::g_guest_mem = &ctx.mmu;
   nj::runtime::MMU &mmu = ctx.mmu;
-  gx_bind_window(win);
+  gx_bind_window(native ? (void *)&no_window : (void *)win);
 
   buildPreamble();
   std::cout << "[etat] preambule " << g_pre.size() << " octets" << std::endl;
@@ -429,8 +469,10 @@ int main(int argc, char **argv) {
     const DffMemUpdate *ups =
         reinterpret_cast<const DffMemUpdate *>(g_dff.data() + f.memoryUpdatesOffset);
 
-    glBindFramebuffer(GL_FRAMEBUFFER, efb.fbo);
-    glViewport(0, 0, 640 * S, 480 * S);
+    if (!native) {
+      glBindFramebuffer(GL_FRAMEBUFFER, efb.fbo);
+      glViewport(0, 0, 640 * S, 480 * S);
+    }
     // Sur console l'EFB est efface par la copie vers le XFB de l'image
     // **precedente** (bit 0x800 de BPMEM_TRIGGER_EFB_COPY, couleur dans
     // CLEAR_AR/CLEAR_GB, profondeur dans CLEAR_Z). La premiere image d'un log
@@ -439,14 +481,17 @@ int main(int argc, char **argv) {
     // refait donc ici ce que la copie manquante aurait fait.
     //   NJ_FIFOMAGENTA=1 met un fond temoin a la place, pour distinguer
     //   « rien dessine » de « dessine en noir ».
-    if (NJ_ENV("NJ_FIFOMAGENTA"))
-      glClearColor(1.0f, 0.0f, 1.0f, 1.0f);
-    else
-      glClearColor(clear_r / 255.0f, clear_g / 255.0f, clear_b / 255.0f,
-                   clear_a / 255.0f);
-    glClearDepth(clear_z / 16777215.0);
-    nj_wipe(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
-    while (glGetError() != GL_NO_ERROR) {}
+    const bool magenta_bg = NJ_ENV("NJ_FIFOMAGENTA") != nullptr;
+    const float bg[4] = {magenta_bg ? 1.0f : clear_r / 255.0f, magenta_bg ? 0.0f : clear_g / 255.0f,
+                         magenta_bg ? 1.0f : clear_b / 255.0f, magenta_bg ? 1.0f : clear_a / 255.0f};
+    if (native) {
+      nj::runtime::metal_native::efb_clear(bg, (float)(clear_z / 16777215.0));
+    } else {
+      glClearColor(bg[0], bg[1], bg[2], bg[3]);
+      glClearDepth(clear_z / 16777215.0);
+      nj_wipe(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+      while (glGetError() != GL_NO_ERROR) {}
+    }
     if (NJ_ENV("NJ_FIFOLOG")) g_gx_framelog_request = true;
 
     if (it == 0) {
@@ -516,10 +561,8 @@ int main(int argc, char **argv) {
     // NJ_REPLAY_INTERP=<fps> : cadence demandee ; l'image qui vient d'etre rendue est alors l'image
     // intermediaire (t = 0,5), gardee en _NNN_mid.ppm ; B exacte est ensuite redessinee comme _NNN.ppm.
     if (interp_test) {
-      glBindFramebuffer(GL_READ_FRAMEBUFFER, efb.fbo);
-      std::vector<uint8_t> mid((size_t)640 * S * 480 * S * 4);
-      glPixelStorei(GL_PACK_ALIGNMENT, 1);
-      glReadPixels(0, 0, 640 * S, 480 * S, GL_RGBA, GL_UNSIGNED_BYTE, mid.data());
+      std::vector<uint8_t> mid;
+      read_efb(efb, native, 640 * S, 480 * S, mid);
       const bool had_mid = GXInterpTestFinal();
       std::cout << "        interp: " << (had_mid ? "intermediaire + B exacte" : "refusee (B seule)") << std::endl;
       if (had_mid) {
@@ -529,14 +572,12 @@ int main(int argc, char **argv) {
       }
     }
 
-    glBindFramebuffer(GL_READ_FRAMEBUFFER, efb.fbo);
-    std::vector<uint8_t> px((size_t)640 * 480 * 4);
-    glPixelStorei(GL_PACK_ALIGNMENT, 1);
-    if (S == 1) {
-      glReadPixels(0, 0, 640, 480, GL_RGBA, GL_UNSIGNED_BYTE, &px[0]);
-    } else {
-      std::vector<uint8_t> big((size_t)640 * S * 480 * S * 4);
-      glReadPixels(0, 0, 640 * S, 480 * S, GL_RGBA, GL_UNSIGNED_BYTE, big.data());
+    std::vector<uint8_t> px((size_t)640 * 480 * 4), big;
+    if (!read_efb(efb, native, 640 * S, 480 * S, S == 1 ? px : big)) {
+      std::cerr << "EFB not readable\n";
+      return 2;
+    }
+    if (S > 1) {
       for (int y = 0; y < 480; ++y)
         for (int x = 0; x < 640; ++x)
           for (int c = 0; c < 4; ++c) {
@@ -552,7 +593,7 @@ int main(int argc, char **argv) {
       if (px[i] > 200 && px[i + 1] < 50 && px[i + 2] > 200) ++magenta;
       else if (px[i] + px[i + 1] + px[i + 2] < 12) ++black;
     }
-    GLenum ge = glGetError();
+    const GLenum ge = native ? 0 : glGetError();
     std::cout << "        efb: magenta=" << magenta << " noir=" << black
               << " autre=" << (640 * 480 - magenta - black)
               << " glerr=0x" << std::hex << ge << std::dec << std::endl;
@@ -568,14 +609,12 @@ int main(int argc, char **argv) {
     }
     // NJ_REPLAYFULL : aussi l'EFB a pleine resolution interne (_NNN_full.ppm)
     if (S > 1 && NJ_ENV("NJ_REPLAYFULL")) {
-      std::vector<uint8_t> big((size_t)640 * S * 480 * S * 4);
-      glReadPixels(0, 0, 640 * S, 480 * S, GL_RGBA, GL_UNSIGNED_BYTE, big.data());
       snprintf(name, sizeof name, "_%03u_full.ppm", fi);
       writePPM(out_prefix + name, 640 * S, 480 * S, big);
     }
     // NJ_REPLAY_PRESENT=LxH : la zone XFB presentee dans L x H comme le jeu le fait, par le
     // bilineaire du GPU (_NNN_bil.ppm) et par la moyenne de surface du menu F10 (_NNN_area.ppm).
-    if (const char *pe = NJ_ENV("NJ_REPLAY_PRESENT")) {
+    if (const char *pe = native ? nullptr : NJ_ENV("NJ_REPLAY_PRESENT")) {
       int pw = 0, ph = 0;
       if (std::sscanf(pe, "%dx%d", &pw, &ph) == 2 && pw > 0 && ph > 0) {
         GLuint pfbo = 0, ptex = 0;
@@ -611,9 +650,8 @@ int main(int argc, char **argv) {
   }
 
   std::cout << "[fin]" << std::endl;
-  SDL_GL_DeleteContext(ctx_gl);
-  SDL_DestroyWindow(win);
-  SDL_Quit();
   replay_prof_stop();
-  return 0;
+  // The emulator's threads are still running and static objects must not be destroyed under them ("mutex lock failed").
+  std::fflush(nullptr);
+  std::_Exit(0);
 }

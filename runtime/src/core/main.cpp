@@ -30,6 +30,7 @@
 #include "common/platform.h"
 #include "host_video.h"
 #include "gl_backend.h"
+#include "metal_native.h"
 #include "input/input_manager.h"
 #include "input/mouse_events.h"
 #include "input/re4_context.h"
@@ -484,6 +485,16 @@ void bind_efb(HostLoop &L) {
       SDL_SetWindowPosition(L.hv.window, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED);
     }
   }
+  // NJ_TEST_MENU=<s>[,<s>...] : ouvre puis ferme le menu F10, <s> secondes apres le premier passage ici (essais).
+  if (static const char *tm = NJ_ENV("NJ_TEST_MENU"); tm) {
+    static const auto t0 = std::chrono::steady_clock::now();
+    static const char *next = tm;
+    if (next && std::chrono::steady_clock::now() - t0 >= std::chrono::seconds(std::atoi(next))) {
+      next = std::strchr(next, ',');
+      if (next) ++next;
+      gfx::menu_toggle();
+    }
+  }
   int dw = 0, dh = 0;
   SDL_GL_GetDrawableSize(L.hv.window, &dw, &dh);
   const int want = gfx::wanted_scale(dw, dh);
@@ -491,6 +502,8 @@ void bind_efb(HostLoop &L) {
     gfx::g_scale = want;
     rt::host_video_resize_efb(L.hv);
   }
+  if (rt::metal_native::active())
+    return;
   glBindFramebuffer(GL_FRAMEBUFFER, L.hv.efb_fbo);
   glViewport(0, 0, gfx::efb_w(), gfx::efb_h());
 }
@@ -524,6 +537,16 @@ void poll_framelog_key() {
       }
     } else {
       fingers_ms_start = -1;
+    }
+    // NJ_TEST_RECORD=<s>[,<s>...] : the same as F11, <s> seconds after the first call (tests without a keyboard).
+    if (static const char *tr = NJ_ENV("NJ_TEST_RECORD"); tr) {
+      static const auto t0 = std::chrono::steady_clock::now();
+      static const char *next = tr;
+      if (next && std::chrono::steady_clock::now() - t0 >= std::chrono::seconds(std::atoi(next))) {
+        next = std::strchr(next, ',');
+        if (next) ++next;
+        go = true;
+      }
     }
     if (go && !nj::runtime::gx::rec::active() && !nj::runtime::gx::rec::armed()) {
       nj::runtime::gx::rec::request(6);
@@ -640,6 +663,11 @@ void capture_movie_xfb(HostLoop &L) {
         px[3] = 255;
       }
     }
+  }
+  if (rt::metal_native::active()) {
+    L.xfb_tex_w = w;
+    L.xfb_tex_h = h;
+    return;
   }
   glBindTexture(GL_TEXTURE_2D, L.hv.xfb_texture);
   if (w != L.xfb_tex_w || h != L.xfb_tex_h) {
@@ -841,6 +869,28 @@ bool update_wide_mode() {
 // XFB converti (bande 16:9 du milieu, lignes h/8..7h/8, si le 16:9 est permis).
 void present_image(HostLoop &L, int draw_w, int draw_h) {
   namespace tch = rt::input::touch;
+  if (rt::metal_native::active()) {
+    if (!rt::metal_native::begin(0, 0, 0)) return;
+    update_wide_mode();
+    int w = 0, h = 0;
+    const bool movie = L.movie_frame && L.xfb_tex_w && L.xfb_tex_h;
+    if (movie) {
+      w = (int)L.xfb_tex_w;
+      h = (int)L.xfb_tex_h;
+    } else {
+      presented_size(L, w, h);
+    }
+    const bool wide = tch::wide();
+    const auto to = wide ? tch::wide_rect(draw_w, draw_h) : tch::game_rect(draw_w, draw_h);
+    const float top = wide ? h * tch::kWideTop : 0.f, high = wide ? h * tch::kWideH : (float)h;
+    const float src[4] = {0, std::round(top), (float)w, std::round(top + high)};
+    // Whole pixels, from the bottom of the window as OpenGL counts them.
+    const float x0 = std::floor(to.x), y0 = std::floor(to.y), x1 = std::floor(to.x + to.w), y1 = std::floor(to.y + to.h);
+    const float dst[4] = {x0, draw_h - y1, x1 - x0, y1 - y0};
+    if (movie) rt::metal_native::draw_movie(L.xfb_rgba.data(), w, h, src, dst);
+    else rt::metal_native::draw_game(src, dst);
+    return;
+  }
   nj_fbo(GL_FRAMEBUFFER, 0);
   glViewport(0, 0, draw_w, draw_h);
   glClearColor(0.f, 0.f, 0.f, 1.f);
@@ -913,6 +963,41 @@ void present_image(HostLoop &L, int draw_w, int draw_h) {
   }
 }
 
+// The finished window with its menus, every NJ_WINDOW_SHOT_EVERY pictures (300), as <NJ_WINDOW_SHOT>_<n>.bmp: the same
+// view from every backend, to compare them.
+void window_shot(HostLoop &L) {
+  static const char *prefix = NJ_ENV("NJ_WINDOW_SHOT");
+  if (!prefix)
+    return;
+  static const int every = [] {
+    const char *e = NJ_ENV("NJ_WINDOW_SHOT_EVERY");
+    const int n = e ? std::atoi(e) : 300;
+    return n > 0 ? n : 300;
+  }();
+  static int n = 0;
+  if (++n % every != 0)
+    return;
+  const std::string path = std::string(prefix) + "_" + std::to_string(n) + ".bmp";
+  if (rt::metal_native::active()) {
+    rt::metal_native::request_shot(path);
+    return;
+  }
+  int w = 0, h = 0;
+  SDL_GL_GetDrawableSize(L.hv.window, &w, &h);
+  if (w <= 0 || h <= 0)
+    return;
+  std::vector<unsigned char> px((size_t)w * h * 4), img(px.size());
+  nj_fbo(GL_READ_FRAMEBUFFER, 0);
+  glReadPixels(0, 0, w, h, GL_RGBA, GL_UNSIGNED_BYTE, px.data());
+  const size_t row = (size_t)w * 4;
+  for (int y = 0; y < h; ++y)
+    std::memcpy(&img[(size_t)y * row], &px[(size_t)(h - 1 - y) * row], row);
+  if (SDL_Surface *s = SDL_CreateRGBSurfaceFrom(img.data(), w, h, 32, w * 4, 0x000000FF, 0x0000FF00, 0x00FF0000, 0)) {
+    SDL_SaveBMP(s, path.c_str());
+    SDL_FreeSurface(s);
+  }
+}
+
 // Captures d'essai (NJ_SCREENSHOT=<prefixe>) : periodiques (NJ_SCREENSHOT_EVERY images,
 // a partir de NJ_SCREENSHOT_START) et a la demande du script de touches ('P', nommees par
 // l'instant du script). Exactement le rectangle presente, en BMP opaque (l'alpha de l'EFB est
@@ -940,6 +1025,10 @@ void maybe_screenshot(HostLoop &L) {
   ++frame;
   if (!request && !dev && (frame % every != 0 || frame < start))
     return;
+  if (rt::metal_native::active()) {   // the window as shown, menus included
+    rt::metal_native::request_shot(dev ? dev_path : std::string(prefix) + "_" + std::to_string(frame) + ".bmp");
+    return;
+  }
   int w = 0, h = 0;
   presented_size(L, w, h);
   std::vector<unsigned char> px((size_t)w * h * 4), img(px.size());
@@ -1061,7 +1150,7 @@ void present_frame(HostLoop &L) {
   }
 #endif
   // pendant la preparation (premier lancement), pas de commandes tactiles : rien a commander
-  if (rt::g_p3_progress.phase.load() == 0 && !gfx::g_title_home)
+  if (rt::g_p3_progress.phase.load() == 0 && !gfx::g_title_home && !rt::metal_native::active())
     rt::input::touch_overlay_frame(draw_w, draw_h);
   gfx::fps_overlay_frame(L.hv.window);
   gfx::title_home_frame(L.hv.window);   // menu titre de Nightjar (18/11)
@@ -1081,7 +1170,11 @@ void present_frame(HostLoop &L) {
 #ifdef NJ_GLES
   SDL_GL_SwapWindow(L.hv.window);
 #else
-  rt::gl_backend_swap(L.hv.window, std::chrono::duration<double, std::milli>(s0 - p0).count(), g_loop_render_ms);
+  window_shot(L);
+  if (rt::metal_native::active())
+    rt::metal_native::present();
+  else
+    rt::gl_backend_swap(L.hv.window, std::chrono::duration<double, std::milli>(s0 - p0).count(), g_loop_render_ms);
   g_loop_render_ms = 0;
 #endif
   g_fl_swap_us +=

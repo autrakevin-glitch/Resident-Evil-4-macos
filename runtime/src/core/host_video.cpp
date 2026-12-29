@@ -1,6 +1,7 @@
 // Fenetre, contexte GL, EFB et audio de l'hote (host_video.h).
 #include "host_video.h"
 #include "gl_backend.h"
+#include "metal_native.h"
 
 #include "runtime/config.h"
 #include "runtime/env.h"
@@ -82,6 +83,37 @@ void linear_filtering() {
     glTexParameteri(GL_TEXTURE_2D, p, GL_LINEAR);
 }
 
+// Audio de la console : 32 kHz, stereo 16 bits, par blocs de 1024 echantillons.
+void open_audio(HostVideo &hv) {
+  SDL_AudioSpec asked{}, got{};
+  asked.freq = 32000;
+  asked.format = AUDIO_S16SYS;
+  asked.channels = 2;
+  asked.samples = 1024;
+  hv.audio = SDL_OpenAudioDevice(nullptr, 0, &asked, &got, 0);
+  if (hv.audio > 0)
+    SDL_PauseAudioDevice(hv.audio, 0);
+}
+
+// NJ_GRAPHICS=metal-native : fenetre et couche Metal, sans contexte OpenGL. Faux : rien n'est ouvert.
+bool open_metal_native(HostVideo &hv, int w, int h, uint32_t flags) {
+  if (!metal_native::wanted())
+    return false;
+  flags = (flags & ~(uint32_t)SDL_WINDOW_OPENGL) | SDL_WINDOW_METAL;
+  hv.window = SDL_CreateWindow("Nightjar", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, w, h, flags);
+  if (!hv.window) {
+    NJ_ERR << "SDL_CreateWindow : " << SDL_GetError() << "\n";
+  } else if (metal_native::open(hv.window)) {
+    metal_native::set_vsync(!NJ_ENV("NJ_NOVSYNC") && Config::get().vsync_on);
+    return true;
+  }
+  NJ_ERR << "[METAL-N] not available: starting with OpenGL" << std::endl;
+  if (hv.window)
+    SDL_DestroyWindow(hv.window);
+  hv.window = nullptr;
+  return false;
+}
+
 }  // namespace
 
 bool host_video_open(HostVideo &hv) {
@@ -112,6 +144,11 @@ bool host_video_open(HostVideo &hv) {
 #ifdef NJ_MOBILE
   flags |= SDL_WINDOW_FULLSCREEN;   // plein ecran immersif, la taille demandee est ignoree
 #endif
+  if (open_metal_native(hv, cfg.window_width, cfg.window_height, flags)) {
+    gx_bind_window(hv.window);
+    open_audio(hv);
+    return true;
+  }
   // Metal refuse (bibliotheque, pilote) : on recommence avec OpenGL, le jeu demarre toujours.
   for (;;) {
     std::string why;
@@ -186,20 +223,13 @@ bool host_video_open(HostVideo &hv) {
   glBindTexture(GL_TEXTURE_2D, hv.xfb_texture);
   linear_filtering();
 
-  // Audio de la console : 32 kHz, stereo 16 bits, par blocs de 1024 echantillons.
-  SDL_AudioSpec asked{}, got{};
-  asked.freq = 32000;
-  asked.format = AUDIO_S16SYS;
-  asked.channels = 2;
-  asked.samples = 1024;
-  hv.audio = SDL_OpenAudioDevice(nullptr, 0, &asked, &got, 0);
-  if (hv.audio > 0)
-    SDL_PauseAudioDevice(hv.audio, 0);
+  open_audio(hv);
   return true;
 }
 
 void host_video_resize_efb(const HostVideo &hv) {
-  allocate_efb_storage(hv);
+  if (!metal_native::active())
+    allocate_efb_storage(hv);
   NJ_PRINTF("[Rendu] resolution interne %dx : %d x %d\n", gfx::g_scale, gfx::efb_w(), gfx::efb_h());
 }
 
@@ -208,6 +238,7 @@ void host_video_close(HostVideo &hv) {
     SDL_CloseAudioDevice(hv.audio);
   if (hv.gl)
     SDL_GL_DeleteContext(hv.gl);
+  metal_native::close();
   if (hv.window)
     SDL_DestroyWindow(hv.window);
   SDL_Quit();

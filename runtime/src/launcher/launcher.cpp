@@ -12,10 +12,11 @@
 #include "ui_fonts.h"
 
 #include "imgui.h"
-#include "backends/imgui_impl_opengl3.h"
 #include "backends/imgui_impl_sdl2.h"
 
 #include "common/gl.h"
+#include "../core/metal_native.h"
+#include "../core/ui_gpu.h"
 
 #include <SDL.h>
 
@@ -324,13 +325,8 @@ bool run(SDL_Window *window, std::string &game_dir, std::string &disc_image, std
     load_fonts(std::max(18.0f, base * 0.042f) * dpi);
     io.FontGlobalScale = 1.0f / dpi;
 
-    ImGui_ImplSDL2_InitForOpenGL(window, SDL_GL_GetCurrentContext());
-#ifdef NJ_GLES
-    ImGui_ImplOpenGL3_Init("#version 300 es"_g);
-#else
-    if (nj::angle::on) ImGui_ImplOpenGL3_Init("#version 300 es"_g);
-    else ImGui_ImplOpenGL3_Init("#version 150"_g);
-#endif
+    nj::ui_gpu::imgui_init(window);
+    const bool metal = nj::runtime::metal_native::active();
 
     // Statiques : les fils detaches peuvent finir apres la fermeture du lanceur.
     static VersionState version;
@@ -354,7 +350,7 @@ bool run(SDL_Window *window, std::string &game_dir, std::string &disc_image, std
             SDL_GetWindowSize(window, &ww, &wh);
             NJ_LOG << "[Accueil] image " << frames_logged - 1 << ", fenetre " << ww << "x" << wh << ", ecran "
                    << int(screen) << ", version " << int(version.result.load()) << ", glerr 0x" << std::hex
-                   << glGetError() << std::dec << std::endl;
+                   << (metal ? 0u : (unsigned)glGetError()) << std::dec << std::endl;
         }
         discord::frame_tick();
         SDL_Event e;
@@ -377,8 +373,7 @@ bool run(SDL_Window *window, std::string &game_dir, std::string &disc_image, std
         }
         const float t = (SDL_GetTicks() - t0) / 1000.0f;
 
-        ImGui_ImplOpenGL3_NewFrame();
-        ImGui_ImplSDL2_NewFrame();
+        nj::ui_gpu::imgui_new_frame();
         ImGui::NewFrame();
         ImGui::SetNextWindowPos(ImVec2(0, 0));
         ImGui::SetNextWindowSize(io.DisplaySize);
@@ -791,6 +786,12 @@ bool run(SDL_Window *window, std::string &game_dir, std::string &disc_image, std
         fx::fade_in(ImGui::GetWindowDrawList(), io.DisplaySize, t);   // fondu depuis le noir a l'ouverture
         ImGui::End();
         ImGui::Render();
+        if (metal) {
+            nj::runtime::metal_native::begin(0.043f, 0.043f, 0.051f);
+            nj::runtime::metal_native::imgui(ImGui::GetDrawData());
+            nj::runtime::metal_native::present();
+            continue;
+        }
         // Sonde des erreurs GL, 6 premieres seulement (journal) : a quelle etape le pilote refuse une commande.
         static int probe_logged = 0;
         auto probe = [&](const char *stage) {
@@ -810,7 +811,7 @@ bool run(SDL_Window *window, std::string &game_dir, std::string &disc_image, std
         glClearColor(0.043f, 0.043f, 0.051f, 1.0f);
         nj_wipe(GL_COLOR_BUFFER_BIT);
         probe("viewport et effacement");
-        if (!magenta) ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
+        if (!magenta) nj::ui_gpu::imgui_render(ImGui::GetDrawData(), dw, dh);
         probe("RenderDrawData (ImGui)");
         if (probe_logged < 6 && frames_logged % 120 == 1) {
             GLint fb = -1, st = 0;
@@ -824,8 +825,7 @@ bool run(SDL_Window *window, std::string &game_dir, std::string &disc_image, std
         probe("SDL_GL_SwapWindow");
     }
 
-    ImGui_ImplOpenGL3_Shutdown();
-    ImGui_ImplSDL2_Shutdown();
+    nj::ui_gpu::imgui_shutdown();
     ImGui::DestroyContext();
     SDL_SetHint(SDL_HINT_TOUCH_MOUSE_EVENTS, "0");
     return finished;

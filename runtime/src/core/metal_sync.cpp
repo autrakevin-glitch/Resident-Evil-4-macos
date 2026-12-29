@@ -108,6 +108,13 @@ void set_layer_sync(SDL_Window *window, bool on) {
 
 }  // namespace
 
+unsigned display_wait_tick() {
+#ifdef NJ_METAL_SYNC
+  if (start_ticks()) return wait_tick();
+#endif
+  return 0;
+}
+
 void gl_backend_swap(SDL_Window *window, double prepare_ms, double render_ms) {
   static const bool diag = NJ_ENV("NJ_TIRONES") != nullptr;
   double wait = 0;

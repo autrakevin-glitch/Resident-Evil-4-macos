@@ -16,6 +16,10 @@ class InputHub {
   void plug_source(std::unique_ptr<PadSource> source);
   void update();
   PadState pad(int port);
+  // For the keyboard: number of the state about to be published, and of the last one the game has read. A key press is kept until
+  // the game has seen it.
+  uint32_t next_publication() const { return published_no_ + 1; }
+  uint32_t last_read();
 
  private:
   InputHub() = default;
@@ -24,6 +28,8 @@ class InputHub {
   // zero (la visee qui se coupe toute seule).
   std::mutex lock_;
   PadState published_[4];
+  uint32_t published_no_ = 0;   // written by update() only
+  uint32_t read_no_ = 0;
   std::vector<std::unique_ptr<PadSource>> sources_;
 };
 

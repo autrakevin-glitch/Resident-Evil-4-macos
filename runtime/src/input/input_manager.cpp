@@ -33,11 +33,18 @@ void InputHub::update() {
   }
   std::lock_guard<std::mutex> g(lock_);
   for (int i = 0; i < 4; ++i) published_[i] = draft[i];
+  ++published_no_;
 }
 
 PadState InputHub::pad(int port) {
   std::lock_guard<std::mutex> g(lock_);
+  if (port == 0) read_no_ = published_no_;
   return (port >= 0 && port < 4) ? published_[port] : PadState{};
+}
+
+uint32_t InputHub::last_read() {
+  std::lock_guard<std::mutex> g(lock_);
+  return read_no_;
 }
 
 }  // namespace nj::runtime::input

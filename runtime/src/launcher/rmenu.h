@@ -16,7 +16,7 @@
 
 namespace nj::rmenu {
 
-enum class Kind : uint8_t { Choice, Toggle, Slider, Info, Action };
+enum class Kind : uint8_t { Choice, Toggle, Slider, Info, Action, Title, Keys };   // Title: heading of a group; Keys: two cells, one key each
 
 struct Option {
     const char *label = "";              // cle de traduction (TXT)
@@ -44,6 +44,8 @@ struct Option {
     std::function<std::string()> text_fn;          // Info / Action : texte dynamique (non traduit)
     std::function<void()> run_fn;                  // Action
     std::function<void(int)> change_fn;            // apres chaque changement
+    std::function<std::string(int cell)> cell_fn;            // Keys: text of the cell ("": no key)
+    std::function<void(int cell, bool clear)> cell_act;      // Keys: cell chosen (click, Enter, A) or emptied (right click, Delete)
     std::vector<std::pair<std::string, std::function<void()>>> links;   // petits mots cliquables apres la valeur (HAUT / BAS / RETIRER)
 };
 
@@ -111,6 +113,7 @@ struct State {
     int page = -1;                       // -1 : liste des categories ; sinon la categorie ouverte
     int seen_row = -1;                   // derniere ligne dont on a verifie la visibilite
     int row = 0;                         // ligne selectionnee (navigation manette / clavier)
+    int cell = 0;                        // Keys: selected cell of the row
     float scroll = 0.0f, velocity = 0.0f;   // defilement avec inertie
     float tab_anim = 0.0f;
     float split = 0.5f;                  // position de la separation avant / maintenant (0..1)

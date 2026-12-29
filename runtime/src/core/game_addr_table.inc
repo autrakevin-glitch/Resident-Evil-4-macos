@@ -51,6 +51,7 @@
     {0x80266AC0u, 0x80207380u, 0x8020BD24u},  // Key_type_tbl (usa : voisin 80266AA0 ; eur : voisin 80266AA0)
     {0x8026AFE0u, 0x8020B134u, 0x8020FAD8u},  // EmFileTbl (usa : voisin 8026AFD0 ; eur : voisin 8026AFD0)
     {0x8026B5E0u, 0x00000000u, 0x00000000u},  // EmFileTbl_Klauser (usa : inconnue ; eur : inconnue)
+    {0x80270604u, 0x802124ACu, 0x00000000u},  // CamCtrl (usa : CamCtrlShoulderSetSearchFrame ; eur : inconnue)
     {0x80271A88u, 0x802138E0u, 0x802182C0u},  // ItemMgr
     {0x80271F34u, 0x80213D74u, 0x80218758u},  // cMes
     {0x80271F38u, 0x80213D78u, 0x8021875Cu},  // cMes.mes (usa : voisin 80271F34 ; eur : voisin 80271F34)

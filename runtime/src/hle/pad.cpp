@@ -3,6 +3,8 @@
 #include "runtime/game_version.h"
 #include "input/input_manager.h"
 #include "input/mouse_events.h"
+#include "input/keymap_state.h"
+#include "input/mouse_turn.h"
 #include "runtime/env.h"
 #include "runtime/gfx_settings.h"
 #include "runtime/dev_tour.h"
@@ -215,12 +217,20 @@ void sync_game_options(GuestCpu& ctx, PadState& pad) {
     }
 }
 
-void apply_layout(GuestCpu& ctx) {
+// Keyboard and mouse (PadState::keys): each logical key on its own. The table maps pad bits to logical keys, so the wanted entries get
+// one more bit, 0x8000, that no GameCube button and no layout uses, and the pad sends it. The entries keep their usual buttons:
+// a gamepad or the touch controls go on working at the same time, and with no key held the table is exactly the usual one.
+constexpr uint32_t kKeyboardBit = 0x8000;
+
+void apply_layout(GuestCpu& ctx, PadState& pad) {
     static int applied = -1;
     const int layout = gfx::g_controller_layout;
     const int want = (layout >= 1 && layout <= 3 && gfx::g_last_device == 1) ? layout : 0;
-    if (want == applied)
+    static uint64_t applied_keys = 0;
+    if (want == applied && pad.keys == applied_keys) {
+        if (pad.keys) pad.buttons |= kKeyboardBit;
         return;
+    }
     // la table est a sa place seulement si elle contient ce qu'on y attend (autre DOL : rien)
     static const bool ours = [&] {
         for (int i = 0; i < 8; ++i)
@@ -228,11 +238,17 @@ void apply_layout(GuestCpu& ctx) {
                 return false;
         return true;
     }();
-    if (!ours)
+    if (!ours) {   // another version of the game: plain GameCube buttons
+        pad.buttons |= gc_buttons(pad.keys);
         return;
+    }
     const uint32_t* t = want == 0 ? kGameCube : want == 1 ? kTypeI : kTypeII;
     for (int i = 0; i < kKeys; ++i)
-        ctx.mmu.write32(kKeyTypeTbl + 4 * i, t[i]);
+        ctx.mmu.write32(kKeyTypeTbl + 4 * i, t[i] | ((pad.keys >> i) & 1 ? kKeyboardBit : 0));
+    applied_keys = pad.keys;
+    if (pad.keys) pad.buttons |= kKeyboardBit;
+    if (want == applied)
+        return;
     applied = want;
     NJ_PRINTF("[Manette] disposition %s\n", want == 0 ? "GameCube (clavier)" : want == 1 ? "Type I (UHD)"
                                                   : want == 2 ? "Type II (UHD)" : "Type III (UHD)");
@@ -294,8 +310,9 @@ void PADRead(GuestCpu& ctx) {
     }
     PadState state = InputHub::get().pad(0);
     nj::dev::pad_hook(ctx, state);   // enregistreur / rejoueur d'entrees (NJ_DEVTOOLS, sinon vide)
-    apply_layout(ctx);
+    apply_layout(ctx, state);
     sync_game_options(ctx, state);
+    nj::runtime::input::mouse_turn_read(ctx.mmu);
 
     put_pad_status(ctx, pad_status_array_addr, state);
 
@@ -324,6 +341,20 @@ void PADRead(GuestCpu& ctx) {
         had = pushed;
     }
 #endif
+
+    // NJ_KEYDBG=1: the logical keys as the game built them from the previous reading (USA table), each time they change.
+    {
+        static const bool dbg = NJ_ENV("NJ_KEYDBG") != nullptr;
+        if (dbg) {
+            static uint64_t was = 0;
+            const uint32_t key = nj::runtime::ga(0x802E94D0);
+            const uint64_t on = (uint64_t)ctx.mmu.read32(key + 0x10) << 32 | ctx.mmu.read32(key + 0x14);
+            if (on != was) {
+                was = on;
+                NJ_LOG << "[Key] on=" << std::hex << on << " asked=" << state.keys << std::dec << std::endl;
+            }
+        }
+    }
 
     // NJ_PADDBG=1 : combien de fois le jeu lit la manette, et ce qu'il y
     // trouve. On a passe une soiree a chercher pourquoi la visee ne tenait

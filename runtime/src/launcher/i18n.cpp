@@ -27,6 +27,10 @@ struct Lang {
 
 #include "i18n_data.inc"                // kKeys[], tables par langue, kLangs[], kLangCount
 
+// Texts added after the generated tables: English and Spanish by hand; the other languages show English.
+struct Extra { const char *en, *es; };
+#include "i18n_extra.inc"               // kExtra[]
+
 int g_active = 0;                       // indice dans kLangs
 int g_epoch = 0, g_seen = 0;
 std::unordered_map<std::string_view, int> g_index;   // cle anglaise -> rang dans kKeys
@@ -85,9 +89,12 @@ void init(const char *choice) {
 const char *tr(const char *en) {
     if (!en || !*en || g_active == 0) return en;
     const auto it = g_index.find(std::string_view(en));
-    if (it == g_index.end()) return en;
-    const char *t = kLangs[g_active].table[it->second];
-    return t && *t ? t : en;
+    const char *t = it == g_index.end() ? nullptr : kLangs[g_active].table[it->second];
+    if (t && *t) return t;
+    if (!std::strcmp(kLangs[g_active].code, "es"))
+        for (const Extra &x : kExtra)
+            if (!std::strcmp(x.en, en)) return x.es;
+    return en;
 }
 
 const char *code() { return kLangs[g_active].code; }

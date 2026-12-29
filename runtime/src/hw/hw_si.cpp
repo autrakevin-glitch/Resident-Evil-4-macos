@@ -1,5 +1,6 @@
 #include "runtime/hw/hw.h"
 #include "input/input_manager.h"
+#include "input/keymap_state.h"
 #include "runtime/config.h"
 #include "runtime/cpu_context.h"
 
@@ -124,7 +125,7 @@ static bool si_device_reply(int chan, uint32_t in_len) {
     // Les bits de bouton de la reponse SI suivent la meme disposition que
     // PADStatus::button sur les 13 bits utiles ; au-dela ce sont des
     // drapeaux d'etat (origine, erreur) qu'on laisse a zero.
-    const uint16_t btn = (uint16_t)(st.buttons & 0x1FFF);
+    const uint16_t btn = (uint16_t)((st.buttons | nj::runtime::input::gc_buttons(st.keys)) & 0x1FFF);
     si_iobuf[0] = (uint8_t)(btn >> 8);
     si_iobuf[1] = (uint8_t)(btn & 0xFF);
     // Les sticks SI sont non signes, centres sur 128 ; les notres sont

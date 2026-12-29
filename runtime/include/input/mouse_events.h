@@ -1,4 +1,5 @@
 #pragma once
+#include <string>
 
 // Etat de la souris construit a partir des **evenements** SDL, pas par sondage.
 //
@@ -13,11 +14,18 @@
 // hote et lu par les sources d'entree.
 
 union SDL_Event;
+struct SDL_Window;
 
 namespace nj::runtime::input {
 
 // Appele pour chaque evenement de la boucle hote.
 void mouse_event_feed(const SDL_Event& e);
+
+// Keys, buttons and wheel for the bindings (input/keymap_state.h); host thread only.
+class KeyStates;
+KeyStates& key_states();
+std::string test_events_shot();              // file asked for by the test, or empty
+void test_events_tick(SDL_Window* win);   // NJ_TEST_EVENTS (test_events.cpp), empty in the public builds
 
 // Masque des boutons enfonces, aux memes bits que SDL_BUTTON(n).
 unsigned mouse_buttons();

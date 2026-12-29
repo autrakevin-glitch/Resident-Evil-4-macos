@@ -15,6 +15,7 @@ struct PadState {
   uint8_t trigger_r = 0;
   uint8_t analog_a = 0;
   uint8_t analog_b = 0;
+  uint64_t keys = 0;      // logical keys of the game asked for by the keyboard and mouse (input/bindings.h), beside the buttons
   int8_t err = -1;        // 0 : branchee ; -1 : pas de manette
 };
 

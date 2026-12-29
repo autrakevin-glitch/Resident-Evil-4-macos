@@ -1,9 +1,12 @@
-#include "bindings.h"
+#include "input/bindings.h"
 #include "runtime/log.h"
 
 #include <SDL.h>
 
 #include <cctype>
+#include <cstdio>
+#include <cstring>
+#include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <string>
@@ -12,106 +15,66 @@ namespace nj::runtime::input {
 
 namespace {
 
-// Bits de la manette GameCube (include/dolphin/pad.h du decompile).
-constexpr uint16_t B_LEFT = 1 << 0, B_RIGHT = 1 << 1, B_DOWN = 1 << 2,
-                   B_UP = 1 << 3, T_Z = 1 << 4, T_R = 1 << 5, T_L = 1 << 6,
-                   B_A = 1 << 8, B_B = 1 << 9, B_X = 1 << 10, B_Y = 1 << 11,
-                   B_START = 1 << 12;
+#define N_(s) s   // translation keys (launcher/i18n_extra.inc)
 
-// Les actions de RE4, nommees comme dans l'UHD. La colonne de droite dit ce
-// que chacune actionne sur la manette que le runtime presente au jeu.
-const Action kActions[] = {
-    // deplacement : le stick principal, pas la croix
-    {"KEY_FORWARD",     Target::StickY,    0,       +1},
-    {"KEY_BACK",        Target::StickY,    0,       -1},
-    {"KEY_LEFT",        Target::StickX,    0,       -1},
-    {"KEY_RIGHT",       Target::StickX,    0,       +1},
-    // viser : la gachette droite, a fond quand la touche est enfoncee
-    {"KEY_KAMAE",       Target::TriggerR,  T_R,     +1},
-    // Couteau : gachette L, pas B. src/game/pl_sub.cpp joyLKamae() teste
-    // Key.on & 0x800, et Key_type_tbl[0][11] (pad.cpp) relie cette touche
-    // logique au bit 0x40 de la manette, PAD_TRIGGER_L. Envoye sur B, le
-    // couteau faisait courir ou annuler, et ne sortait jamais.
-    {"KEY_KAMAE_KNIFE", Target::TriggerL,  T_L,     +1},
-    // les boutons, tels quels
-    {"KEY_A",           Target::Button,    B_A,      0},
-    {"KEY_B",           Target::Button,    B_B,      0},
-    {"KEY_X",           Target::Button,    B_X,      0},
-    {"KEY_Y",           Target::Button,    B_Y,      0},
-    {"KEY_Z",           Target::Button,    T_Z,      0},
-    {"KEY_LB",          Target::TriggerL,  T_L,     +1},
-    {"KEY_RB",          Target::TriggerR,  T_R,     +1},
-    {"KEY_ST",          Target::Button,    B_START,  0},
-    // alias semantiques de l'UHD : meme bouton, autre nom
-    {"KEY_FIRE",        Target::Button,    B_A,      0},
-    {"KEY_CK",          Target::Button,    B_A,      0},
-    {"KEY_RUN",         Target::Button,    B_B,      0},
-    {"KEY_CANCEL",      Target::Button,    B_B,      0},
-    {"KEY_OK",          Target::Button,    B_A,      0},
-    {"KEY_EV_CANCEL",   Target::Button,    B_B,      0},
-    {"KEY_SSCRN",       Target::Button,    B_START,  0},
-    {"KEY_OPTION",      Target::Button,    B_START,  0},
-    // croix directionnelle
-    {"KEY_U",           Target::Button,    B_UP,     0},
-    {"KEY_D",           Target::Button,    B_DOWN,   0},
-    {"KEY_L",           Target::Button,    B_LEFT,   0},
-    {"KEY_R",           Target::Button,    B_RIGHT,  0},
-    // stick C
-    {"KEY_C_U",         Target::SubStickY, 0,       +1},
-    {"KEY_C_D",         Target::SubStickY, 0,       -1},
-    {"KEY_C_L",         Target::SubStickX, 0,       -1},
-    {"KEY_C_R",         Target::SubStickX, 0,       +1},
-    // navigation de menu
-    {"KEY_LU",          Target::Button,    B_UP,     0},
-    {"KEY_LD",          Target::Button,    B_DOWN,   0},
-    {"KEY_LL",          Target::Button,    B_LEFT,   0},
-    {"KEY_LR",          Target::Button,    B_RIGHT,  0},
+constexpr uint8_t S = CtxScene, C = CtxCutscene, M = CtxMenu;
+constexpr const char *GMove = N_("Movement"), *GFight = N_("Combat"), *GOther = N_("Inventory and commands"), *GCam = N_("Camera with keys"),
+                     *GCut = N_("Cutscenes"), *GMenu = N_("Game menus");
+
+// What each logical key does was read in the game's own code (USA): RUN is not tested anywhere, running and the 180 turn look at
+// CANCEL; reloading is KEY_B while KAMAE is held (0x8013F328); the knife is KAMAE_KNIFE alone. LB is left out of the knife on
+// purpose, and L / R / A / B only join in during quick-time events (keymap_state.cpp).
+const Action kActions[ActCount] = {
+    {"MOVE_FORWARD", N_("Forward"), GMove, nullptr, S | C, true, 0, {"W", "UP"}},
+    {"MOVE_BACK", N_("Backward"), GMove, nullptr, S | C, true, 0, {"S", "DOWN"}},
+    {"MOVE_LEFT", N_("Turn left"), GMove, nullptr, S | C, true, 0, {"A", "LEFT"}},
+    {"MOVE_RIGHT", N_("Turn right"), GMove, nullptr, S | C, true, 0, {"D", "RIGHT"}},
+    {"RUN", N_("Run"), GMove, N_("Hold it while moving forward. In quick events it is button B."), S | C, true, lk(LK_RUN) | lk(LK_CANCEL), {"LSHIFT", nullptr}},
+    {"QUICK_TURN", N_("Quick turn"), GMove, N_("Turns around at once, without having to walk backward."), S, false, 0, {"Q", nullptr}},
+    {"INTERACT", N_("Interact"), GMove, N_("Doors, items, kicks, talking. In quick events it is button A."), S | C, false, lk(LK_CK) | lk(LK_A) | lk(LK_OK), {"E", nullptr}},
+    {"AIM", N_("Aim"), GFight, N_("Hold it. In quick events it is button R."), S | C, true, lk(LK_KAMAE), {"MB_RIGHT", nullptr}},
+    {"FIRE", N_("Fire"), GFight, N_("Shoots while aiming; slashes with the knife out."), S | C, false, lk(LK_FIRE), {"MB_LEFT", nullptr}},
+    {"RELOAD", N_("Reload"), GFight, N_("Works while aiming, like in the original game."), S, false, lk(LK_B), {"R", nullptr}},
+    {"KNIFE", N_("Knife"), GFight, N_("Hold it and slash with Fire. In quick events it is button L."), S | C, true, lk(LK_KNIFE), {"SPACE", "MB_MIDDLE"}},
+    {"ZOOM_IN", N_("Zoom in"), GFight, N_("Rifle scope and binoculars."), S, false, 0, {"MA_WU", nullptr}},
+    {"ZOOM_OUT", N_("Zoom out"), GFight, N_("Rifle scope and binoculars."), S, false, 0, {"MA_WD", nullptr}},
+    {"PARTNER", N_("Command Ashley"), GOther, N_("Wait, follow me or hide, depending on the moment."), S, false, lk(LK_ASHLEY), {"F", "MB_X1"}},
+    {"INVENTORY", N_("Inventory"), GOther, nullptr, S | M, false, lk(LK_SSCRN), {"TAB", "I"}},
+    {"MAP", N_("Map"), GOther, nullptr, S | M, false, lk(LK_MAP), {"M", nullptr}},
+    {"PAUSE", N_("Options (pause)"), GOther, nullptr, S, false, lk(LK_OPTION), {"ESCAPE", "P"}},
+    {"LOOK_UP", N_("Look up"), GCam, N_("For looking around without the mouse."), S, true, 0, {nullptr, nullptr}},
+    {"LOOK_DOWN", N_("Look down"), GCam, N_("For looking around without the mouse."), S, true, 0, {nullptr, nullptr}},
+    {"LOOK_LEFT", N_("Look left"), GCam, N_("For looking around without the mouse."), S, true, 0, {nullptr, nullptr}},
+    {"LOOK_RIGHT", N_("Look right"), GCam, N_("For looking around without the mouse."), S, true, 0, {nullptr, nullptr}},
+    {"SKIP", N_("Skip cutscene"), GCut, N_("Only where the game allows it."), C, false, lk(LK_EV_CANCEL) | lk(LK_ST), {"ESCAPE", "RETURN"}},
+    {"MENU_UP", N_("Up"), GMenu, nullptr, M, false, lk(LK_FORWARD) | lk(LK_U) | lk(LK_LU), {"W", "MA_WU"}},
+    {"MENU_DOWN", N_("Down"), GMenu, nullptr, M, false, lk(LK_BACK) | lk(LK_D) | lk(LK_LD), {"S", "MA_WD"}},
+    {"MENU_LEFT", N_("Left"), GMenu, nullptr, M, false, lk(LK_LEFT) | lk(LK_L) | lk(LK_LL), {"A", nullptr}},
+    {"MENU_RIGHT", N_("Right"), GMenu, nullptr, M, false, lk(LK_RIGHT) | lk(LK_R) | lk(LK_LR), {"D", nullptr}},
+    {"MENU_ACCEPT", N_("Accept"), GMenu, N_("Enter always accepts in the menus unless you give it another use there."), M, false, lk(LK_A) | lk(LK_OK) | lk(LK_CK), {"E", "MB_LEFT"}},
+    {"MENU_BACK", N_("Back"), GMenu, N_("Esc always goes back in the menus unless you give it another use there."), M, false, lk(LK_B) | lk(LK_CANCEL), {"MB_RIGHT", nullptr}},
+    {"MENU_MOVE_ITEM", N_("Move item (X)"), GMenu, N_("Button X: picks up a piece in the case."), M, false, lk(LK_X), {"SPACE", nullptr}},
+    {"MENU_EXAMINE", N_("Examine (Y)"), GMenu, N_("Button Y."), M, false, lk(LK_Y), {"F", nullptr}},
+    {"MENU_PREV", N_("Rotate / page left (L)"), GMenu, N_("Button L: turns the piece in the case, zooms the map out."), M, false, lk(LK_LB), {"Q", nullptr}},
+    {"MENU_NEXT", N_("Rotate / page right (R)"), GMenu, N_("Button R: turns the piece in the case, zooms the map in."), M, false, lk(LK_RB), {"R", nullptr}},
 };
-constexpr size_t kActionCount = sizeof(kActions) / sizeof(kActions[0]);
 
-// Defauts : la disposition relevee dans RE4 UHD (BIO4/input.ini, section
-// GAMEPLAY / KEYBOARD). Conventions PC ordinaires - WASD, clic droit pour
-// viser, clic gauche pour tirer - mais relevees plutot qu'inventees, pour que
-// quelqu'un qui vient de l'UHD ne soit pas depayse.
-const char* kDefaults[][2] = {
-    {"KEY_FORWARD", "W"},         {"KEY_BACK", "S"},
-    {"KEY_LEFT", "A"},            {"KEY_RIGHT", "D"},
-    {"KEY_KAMAE", "MB_RIGHT"},    {"KEY_FIRE", "MB_LEFT"},
-    {"KEY_RUN", "LSHIFT"},        {"KEY_CK", "E"},
-    {"KEY_A", "E"},               {"KEY_B", "SPACE"},
-    {"KEY_KAMAE_KNIFE", "MB_MIDDLE"}, {"KEY_ST", "TAB"},
-    {"KEY_SSCRN", "TAB"},         {"KEY_OPTION", "ESCAPE"},
-    {"KEY_CANCEL", "ESCAPE"},     {"KEY_EV_CANCEL", "ESCAPE"},
-    {"KEY_OK", "RETURN"},         {"KEY_OK", "MB_LEFT"},
-    {"KEY_U", "UP"},              {"KEY_D", "DOWN"},
-    {"KEY_L", "LEFT"},            {"KEY_R", "RIGHT"},
-    {"KEY_LU", "UP"},             {"KEY_LD", "DOWN"},
-    {"KEY_LL", "LEFT"},           {"KEY_LR", "RIGHT"},
-    {"KEY_C_U", "MA_WU"},         {"KEY_C_D", "MA_WD"},
-    {"KEY_X", "R"},               {"KEY_Y", "Q"},
-    {"KEY_Z", "Z"},
-    // KEY_LB n'est **pas** assigne par defaut, et ce n'est pas un oubli.
-    // Il arrive sur la gachette L, et la touche logique 11 que L declenche
-    // bascule cEm::flags_420 bit 0x1000 (src/game/player.cpp:374), lequel
-    // **interdit de viser** (joyKamae, src/game/pl_sub.cpp:796). Le jeu ne
-    // l'efface que sur un nouvel appui de visee : quelqu'un qui maintient le
-    // clic droit reste bloque sans comprendre pourquoi. Mesure a l'appui :
-    // BLOQUE=1, flags_420=00001800, viser=0.
+// Names of RE4 UHD and of the first versions of this port -> action. 'menus' says in which part of the file.
+struct Old { const char* name; int act; bool menus; };
+const Old kOld[] = {
+    {"KEY_FORWARD", ActForward, false}, {"KEY_BACK", ActBack, false}, {"KEY_LEFT", ActLeft, false}, {"KEY_RIGHT", ActRight, false},
+    {"KEY_KAMAE", ActAim, false}, {"KEY_RB", ActAim, false}, {"KEY_KAMAE_KNIFE", ActKnife, false}, {"KEY_FIRE", ActFire, false},
+    {"KEY_CK", ActInteract, false}, {"KEY_A", ActInteract, false}, {"KEY_RUN", ActRun, false}, {"KEY_B", ActRun, false},
+    {"KEY_180TURN", ActQuickTurn, false}, {"KEY_ASHLEY", ActAshley, false}, {"KEY_X", ActAshley, false}, {"KEY_SSCRN", ActInventory, false},
+    {"KEY_Y", ActInventory, false}, {"KEY_MAP", ActMap, false}, {"KEY_Z", ActMap, false}, {"KEY_OPTION", ActPause, false},
+    {"KEY_ST", ActPause, false}, {"KEY_EV_CANCEL", ActSkip, false}, {"KEY_C_U", ActZoomIn, false}, {"KEY_C_D", ActZoomOut, false},
+    {"KEY_C_L", ActLookLeft, false}, {"KEY_C_R", ActLookRight, false},
+    {"KEY_U", ActMenuUp, true}, {"KEY_D", ActMenuDown, true}, {"KEY_L", ActMenuLeft, true}, {"KEY_R", ActMenuRight, true},
+    {"KEY_OK", ActMenuAccept, true}, {"KEY_A", ActMenuAccept, true}, {"KEY_CANCEL", ActMenuBack, true}, {"KEY_B", ActMenuBack, true},
+    {"KEY_X", ActMenuMove, true}, {"KEY_Y", ActMenuExamine, true}, {"KEY_LB", ActMenuPrev, true}, {"KEY_RB", ActMenuNext, true},
 };
-constexpr size_t kDefaultCount = sizeof(kDefaults) / sizeof(kDefaults[0]);
 
-std::vector<Binding> g_bindings;
-
-int action_index(const std::string& n) {
-    for (size_t i = 0; i < kActionCount; ++i)
-        if (n == kActions[i].name)
-            return (int) i;
-    return -1;
-}
-
-// Les noms de touches de l'UHD ne sont pas ceux de SDL (LSHIFT contre
-// "Left Shift"), d'ou cette table ; tout le reste passe par SDL, qui connait
-// deja les lettres, les chiffres et les touches de fonction.
+// The UHD does not name keys like SDL ("LSHIFT", "Left Shift").
 struct KeyAlias { const char* uhd; const char* sdl; };
 const KeyAlias kAliases[] = {
     {"LSHIFT", "Left Shift"},   {"RSHIFT", "Right Shift"},
@@ -125,137 +88,220 @@ const KeyAlias kAliases[] = {
     {"PGDN", "PageDown"},       {"UP", "Up"},
     {"DOWN", "Down"},           {"LEFT", "Left"},
     {"RIGHT", "Right"},         {"CAPSLOCK", "CapsLock"},
+    {"EQUALS", "="},            // '=' separates name and key in the file
 };
+
+struct MouseName { const char* name; int button; };
+const MouseName kMouse[] = {{"MB_LEFT", SDL_BUTTON_LEFT}, {"MB_RIGHT", SDL_BUTTON_RIGHT}, {"MB_MIDDLE", SDL_BUTTON_MIDDLE},
+                            {"MB_X1", SDL_BUTTON_X1}, {"MB_X2", SDL_BUTTON_X2}};
+
+std::string trimmed(const std::string& t) {
+    size_t a = 0, b = t.size();
+    while (a < b && std::isspace((unsigned char)t[a])) ++a;
+    while (b > a && std::isspace((unsigned char)t[b - 1])) --b;
+    return t.substr(a, b - a);
+}
+
+Keymap g_map;
+std::string g_path = "input.ini";
+
+void saved() {
+    if (!write_keymap(g_path, g_map))
+        NJ_LOG << "[Input] could not write " << g_path << std::endl;
+}
+
+}  // namespace
+
+const Action& action(int a) { return kActions[a]; }
 
 Source parse_source(std::string v) {
     Source s;
-    for (char& c : v)
-        c = (char) std::toupper((unsigned char) c);
-    if (v.empty() || v == "00000")
+    for (char& c : v) c = (char)std::toupper((unsigned char)c);
+    if (v.empty() || v == "00000") return s;
+    for (const auto& m : kMouse)
+        if (v == m.name) { s.kind = Source::MouseButton; s.code = m.button; return s; }
+    if (v.rfind("MB_", 0) == 0) {   // MB_6 and later: mice with more buttons
+        const int n = std::atoi(v.c_str() + 3);
+        if (n > 5 && n <= 16) { s.kind = Source::MouseButton; s.code = n; }
         return s;
-    if (v == "MB_LEFT")   { s.kind = Source::MouseButton; s.code = SDL_BUTTON_LEFT;   return s; }
-    if (v == "MB_RIGHT")  { s.kind = Source::MouseButton; s.code = SDL_BUTTON_RIGHT;  return s; }
-    if (v == "MB_MIDDLE") { s.kind = Source::MouseButton; s.code = SDL_BUTTON_MIDDLE; return s; }
-    if (v == "MA_WU")     { s.kind = Source::WheelUp;   return s; }
-    if (v == "MA_WD")     { s.kind = Source::WheelDown; return s; }
-    // MA_UP/DOWN/LEFT/RIGHT sont les axes de la souris : ils ne passent pas
-    // par une liaison booleenne, la visee les lira directement.
-    if (v.rfind("MA_", 0) == 0)
+    }
+    if (v == "MA_WU") { s.kind = Source::WheelUp; return s; }
+    if (v == "MA_WD") { s.kind = Source::WheelDown; return s; }
+    if (v.rfind("MA_", 0) == 0) return s;   // mouse axes of the UHD: aiming reads them directly
+    if (v.rfind("SC_", 0) == 0) {           // keys that SDL has no name for
+        const int n = std::atoi(v.c_str() + 3);
+        if (n > 0 && n < SDL_NUM_SCANCODES) { s.kind = Source::Key; s.code = n; }
         return s;
+    }
     const char* sdl = v.c_str();
     for (const auto& a : kAliases)
         if (v == a.uhd) { sdl = a.sdl; break; }
     const SDL_Scancode sc = SDL_GetScancodeFromName(sdl);
-    if (sc == SDL_SCANCODE_UNKNOWN)
-        return s;
+    if (sc == SDL_SCANCODE_UNKNOWN) return s;
     s.kind = Source::Key;
-    s.code = (int) sc;
+    s.code = (int)sc;
     return s;
 }
-
-// `quiet` pour les axes de souris, seule omission legitime : ils ne passent
-// pas par une liaison booleenne. Tout le reste qui tombe est signale - un
-// chargeur qui jette des lignes sans le dire cache ses propres bugs.
-void add(const std::string& action, const std::string& value, bool warn = true) {
-    const int a = action_index(action);
-    if (a < 0) {
-        if (warn)
-            NJ_LOG << "[Input] action inconnue : " << action << std::endl;
-        return;
-    }
-    const Source s = parse_source(value);
-    if (s.kind == Source::None) {
-        if (warn && value != "00000" && value.rfind("MA_", 0) != 0)
-            NJ_LOG << "[Input] touche non reconnue : " << action << " = "
-                      << value << std::endl;
-        return;
-    }
-    g_bindings.push_back({a, s});
-}
-
-} // namespace
-
-const Action* actions_table(size_t* count) {
-    if (count)
-        *count = kActionCount;
-    return kActions;
-}
-
-const std::vector<Binding>& bindings_get() { return g_bindings; }
 
 std::string source_name(const Source& s) {
     switch (s.kind) {
     case Source::Key: {
-        const char* n = SDL_GetScancodeName((SDL_Scancode) s.code);
-        std::string out = n ? n : "";
+        std::string out = SDL_GetScancodeName((SDL_Scancode)s.code);
         for (const auto& a : kAliases)
-            if (out == a.sdl)
-                return a.uhd;
-        for (char& c : out)
-            c = (char) std::toupper((unsigned char) c);
+            if (out == a.sdl && parse_source(a.uhd) == s) return a.uhd;   // SDL has two keys called "Return"
+        for (char& c : out) c = (char)std::toupper((unsigned char)c);
+        if (out.empty() || !(parse_source(out) == s)) return "SC_" + std::to_string(s.code);
         return out;
     }
     case Source::MouseButton:
-        return s.code == SDL_BUTTON_LEFT  ? "MB_LEFT"
-             : s.code == SDL_BUTTON_RIGHT ? "MB_RIGHT"
-                                          : "MB_MIDDLE";
-    case Source::WheelUp:   return "MA_WU";
+        for (const auto& m : kMouse)
+            if (s.code == m.button) return m.name;
+        return "MB_" + std::to_string(s.code);
+    case Source::WheelUp: return "MA_WU";
     case Source::WheelDown: return "MA_WD";
-    default:                return "00000";
+    default: return "00000";
     }
 }
 
-void bindings_load(const std::string& path) {
-    g_bindings.clear();
-    std::ifstream f(path);
+bool source_reserved(const Source& s) {
+    if (s.kind != Source::Key) return false;
+    return s.code == SDL_SCANCODE_F10 || s.code == SDL_SCANCODE_F11 || s.code == SDL_SCANCODE_F12 || s.code == SDL_SCANCODE_LGUI ||
+           s.code == SDL_SCANCODE_RGUI;
+}
+
+Keymap default_keymap() {
+    Keymap m;
+    for (int a = 0; a < ActCount; ++a)
+        for (int k = 0; k < kSlots; ++k)
+            if (kActions[a].def[k]) m.slot[a][k] = parse_source(kActions[a].def[k]);
+    return m;
+}
+
+int find_conflict(const Keymap& m, int a, const Source& s) {
+    if (s.kind == Source::None) return -1;
+    for (int b = 0; b < ActCount; ++b) {
+        if (b == a || !(kActions[b].ctx & kActions[a].ctx)) continue;
+        for (const Source& o : m.slot[b])
+            if (o == s) return b;
+    }
+    return -1;
+}
+
+bool read_keymap(const std::string& path, Keymap& m, int* lines) {
+    m = default_keymap();
+    int n = 0;
+    std::ifstream f(path, std::ios::binary);
     if (f) {
-        // Le fichier de l'UHD a deux contextes. On ne lit pour l'instant que
-        // GAMEPLAY : le runtime ne sait pas encore si le jeu est dans un menu,
-        // et inventer cette information ferait plus de mal que de bien. Les
-        // liaisons de menu suivront quand elle sera disponible.
-        bool in_kb = false, in_gameplay = false;
+        bool in_kb = false, menus = false, known_part = false;
+        bool seen[ActCount] = {};
+        int used[ActCount] = {};
         std::string line;
-        int n = 0;
-        while (std::getline(f, line)) {
-            while (!line.empty() && (line.back() == '\r' || line.back() == ' '))
-                line.pop_back();
+        int total = 0;
+        while (std::getline(f, line) && ++total < 4000) {
+            if (line.size() > 200) continue;
+            line = trimmed(line);
             if (line.rfind("###", 0) == 0) {
                 const std::string sec = line.substr(3);
-                if (sec == "GAMEPLAY")      { in_gameplay = true;  in_kb = false; }
-                else if (sec == "MENUS")    { in_gameplay = false; in_kb = false; }
-                else if (sec == "KEYBOARD") { in_kb = in_gameplay; }
-                else                        { in_kb = false; }
+                if (sec == "GAMEPLAY") { menus = false; known_part = true; in_kb = false; }
+                else if (sec == "MENUS") { menus = true; known_part = true; in_kb = false; }
+                else in_kb = known_part && sec == "KEYBOARD";
                 continue;
             }
             const size_t eq = line.find('=');
-            if (eq == std::string::npos || !in_kb)
-                continue;
-            std::string k = line.substr(0, eq), v = line.substr(eq + 1);
-            auto trim = [](std::string& t) {
-                while (!t.empty() && std::isspace((unsigned char) t.front()))
-                    t.erase(t.begin());
-                while (!t.empty() && std::isspace((unsigned char) t.back()))
-                    t.pop_back();
-            };
-            trim(k);
-            trim(v);
-            const size_t before = g_bindings.size();
-            add(k, v);
-            if (g_bindings.size() != before)
-                ++n;
+            if (eq == std::string::npos || !in_kb) continue;
+            const std::string k = trimmed(line.substr(0, eq)), v = trimmed(line.substr(eq + 1));
+            int act = -1;
+            for (int a = 0; a < ActCount && act < 0; ++a)
+                if (k == kActions[a].id) act = a;
+            const bool ours = act >= 0;
+            for (const Old& o : kOld)
+                if (act < 0 && o.menus == menus && k == o.name) act = o.act;
+            if (act < 0) continue;
+            const Source s = parse_source(v);
+            const bool none = v == "00000";
+            if ((s.kind == Source::None && !(none && ours)) || source_reserved(s)) continue;   // unreadable: the default stays
+            if (!seen[act]) {
+                seen[act] = true;
+                for (Source& o : m.slot[act]) o = Source{};
+            }
+            ++n;
+            if (none) { if (used[act] < kSlots) ++used[act]; continue; }
+            bool have = false;
+            for (const Source& o : m.slot[act]) have = have || o == s;
+            if (!have && used[act] < kSlots) m.slot[act][used[act]++] = s;
         }
-        NJ_LOG << "[Input] " << n << " liaisons lues dans " << path << std::endl;
     }
-    if (g_bindings.empty()) {
-        for (size_t i = 0; i < kDefaultCount; ++i)
-            add(kDefaults[i][0], kDefaults[i][1]);
-        NJ_LOG << "[Input] " << g_bindings.size() << " liaisons sur "
-                  << kDefaultCount << " defauts (disposition relevee sur RE4 UHD)"
-                  << std::endl;
-        for (const Binding& b : g_bindings)
-            NJ_LOG << "[Input]   " << kActions[b.action].name << " = "
-                      << source_name(b.src) << std::endl;
-    }
+    if (lines) *lines = n;
+    if (n == 0) m = default_keymap();
+    return n > 0;
 }
 
-} // namespace nj::runtime::input
+bool write_keymap(const std::string& path, const Keymap& m) {
+    const std::string tmp = path + ".tmp";
+    {
+        std::ofstream f(tmp, std::ios::trunc);
+        if (!f) return false;
+        f << "; Nightjar: keyboard and mouse. Change it in the game (F10 > Keyboard and mouse) or here, with the game closed.\n"
+             "; MB_LEFT, MB_RIGHT, MB_MIDDLE, MB_X1, MB_X2: mouse buttons. MA_WU, MA_WD: wheel. 00000: no key.\n";
+        for (int part = 0; part < 2; ++part) {
+            f << (part ? "\n###MENUS\n" : "\n###GAMEPLAY\n") << "###KEYBOARD\n";
+            for (int a = 0; a < ActCount; ++a)
+                if ((kActions[a].ctx == CtxMenu) == (part == 1))
+                    for (const Source& s : m.slot[a]) f << kActions[a].id << " = " << source_name(s) << "\n";
+        }
+        f.flush();
+        if (!f) return false;
+    }
+    std::error_code ec;
+    std::filesystem::rename(tmp, path, ec);
+    return !ec;
+}
+
+void bindings_load(const std::string& path) {
+    g_path = path;
+    int n = 0;
+    std::error_code ec;
+    if (read_keymap(path, g_map, &n))
+        NJ_LOG << "[Input] " << n << " key lines read from " << path << std::endl;
+    else if (std::filesystem::exists(path, ec))
+        NJ_LOG << "[Input] " << path << " has no usable line: default keys" << std::endl;
+    else
+        NJ_LOG << "[Input] default keys" << std::endl;
+}
+
+const Keymap& keymap() { return g_map; }
+
+void keymap_assign(int a, int slot, const Source& s) {
+    if (a < 0 || a >= ActCount || slot < 0 || slot >= kSlots || source_reserved(s)) return;
+    for (Source& o : g_map.slot[a])
+        if (o == s) o = Source{};   // the same key twice in one action is useless
+    g_map.slot[a][slot] = s;
+    saved();
+}
+
+void keymap_swap(int a, int slot, const Source& s, int other) {
+    if (a < 0 || a >= ActCount || other < 0 || other >= ActCount || slot < 0 || slot >= kSlots || source_reserved(s)) return;
+    const Source old = g_map.slot[a][slot];
+    // The key goes away from every action that shares a moment with `a`; the first one gets the old key, if it is free there.
+    for (int b = 0; b < ActCount; ++b) {
+        if (b == a || !(kActions[b].ctx & kActions[a].ctx)) continue;
+        for (Source& o : g_map.slot[b])
+            if (o == s) o = Source{};
+    }
+    keymap_assign(a, slot, s);
+    if (old.kind != Source::None && !(old == s) && find_conflict(g_map, other, old) < 0) {
+        for (Source& o : g_map.slot[other])
+            if (o.kind == Source::None) { o = old; break; }
+    }
+    saved();
+}
+
+void keymap_reset(int a) {
+    const Keymap d = default_keymap();
+    if (a < 0) g_map = d;
+    else if (a < ActCount)
+        for (int k = 0; k < kSlots; ++k) g_map.slot[a][k] = d.slot[a][k];
+    saved();
+}
+
+}  // namespace nj::runtime::input

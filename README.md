@@ -11,7 +11,7 @@ Tested on an M1 MacBook Pro (8 GB) from a clean clone:
 
 - The runtime, recompiler (`njrecomp`), and generated game build successfully.
 - The game boots at 30 fps (its original frame rate) after selecting Disc 1.
-- Keyboard input works. Mouse aiming works for guns and the knife (USA retail disc).
+- Every action has its own key or mouse button, wheel and side buttons included; change them in **F10 > Keyboard and mouse**. Mouse aiming works for guns and the knife (USA retail disc).
 - Known issues: frame drops in crowded areas; keyboard/mouse button icons are not available yet.
 - Graphics: OpenGL 4.1 (default) or Metal. The Metal option goes through [ANGLE](https://chromium.googlesource.com/angle/angle) and needs step 6.
 
@@ -26,6 +26,7 @@ This counts goals, not the effort each one takes.
 - [x] Builds on Apple Silicon (runtime, recompiler and generated game)
 - [x] Boots and runs at 30 fps, the game's original frame rate
 - [x] Keyboard input
+- [x] Key and mouse bindings in the F10 menu
 - [x] Mouse aiming with guns
 - [x] Mouse control for the knife
 - [x] On-screen aim cursor

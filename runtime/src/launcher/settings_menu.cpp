@@ -11,6 +11,9 @@
 #include "ui_fonts.h"
 #include "previews.h"
 #include "rmenu.h"
+#include "keys_page.h"
+#include "input/keymap_state.h"
+#include "input/mouse_events.h"
 #include "ui_skin.h"
 #include <ctime>
 #include <sys/stat.h>
@@ -329,6 +332,14 @@ void save_config(SDL_Window *window) {
     write_section("[wii_aiming]", {{"enabled", g_aim_mode == 0 ? "true" : "false"},
                                    {"mode", g_aim_mode == 0 ? "\"wii\"" : g_aim_mode == 1 ? "\"gamecube\"" : "\"pc\""},
                                    {"detach_camera", g_aim_detach ? "true" : "false"}});
+    {
+        const auto &cf = Config::get();
+        char a[24], b[24];
+        std::snprintf(a, sizeof a, "%.2f", cf.mouse_sensitivity);
+        std::snprintf(b, sizeof b, "%.2f", cf.camera_sensitivity);
+        write_section("[input]", {{"mouse_sensitivity", a}, {"camera_sensitivity", b}, {"mouse_invert_y", cf.mouse_invert_y ? "true" : "false"},
+                                  {"mouse_look", std::to_string(cf.mouse_look)}});
+    }
     write_section("[player]", {{"character", std::to_string(g_character)}});
     write_section("[meta]", {{"settings_version", std::to_string(kSettingsVersion)}});
     write_section("[touch_layout]", nj::runtime::input::layout_export());
@@ -437,6 +448,8 @@ void set_open(bool open) {
     if (g_menu_open && !open) g_settings_reset_notice = false;
     if (g_menu_open != open && nj::native::loaded()) nj::native::pause(open);   // jeu natif : en pause tant que le menu est ouvert
     g_menu_open = open;
+    keys_page::cancel();
+    nj::runtime::input::key_states().release_all();   // what is held now belongs to the menu, not to the game
 #ifdef NJ_MOBILE
     // Au doigt : ImGui ne lit que la souris, SDL lui traduit les touchers le temps du menu (le
     // jeu, lui, lit les doigts directement et coupe cette traduction).
@@ -465,6 +478,7 @@ void menu_toggle() { set_open(!g_menu_open); }
 
 void menu_event(const void *ev) {
     const SDL_Event &e = *static_cast<const SDL_Event *>(ev);
+    if (g_menu_open && keys_page::event(e)) return;   // a key is being chosen: it is not for the menu
     if (e.type == SDL_KEYDOWN && !e.key.repeat && (e.key.keysym.scancode == SDL_SCANCODE_F10 || e.key.keysym.sym == SDLK_F10)) {
         set_open(!g_menu_open);
         return;
@@ -1582,6 +1596,9 @@ void menu_frame(SDL_Window *window) {
             for (size_t i = 0; i < cats.size(); ++i)
                 if (std::strcmp(cats[i].label, "Graphics") == 0) at = i + 1;
             std::vector<rm::Category> extra;
+#ifndef NJ_MOBILE
+            extra.push_back(keys_page::category());
+#endif
             if (!touch.options.empty()) extra.push_back(std::move(touch));
             if (!aim.options.empty()) extra.push_back(std::move(aim));
             cats.insert(cats.begin() + (std::ptrdiff_t) std::min(at, cats.size()), std::make_move_iterator(extra.begin()), std::make_move_iterator(extra.end()));
@@ -1589,6 +1606,7 @@ void menu_frame(SDL_Window *window) {
         bool quit = false;
         const float dp = std::max(1.0f, io.DisplaySize.y / 450.0f);
         rm::draw(cats, rst, g_skin, [](const char *k) { return TXT(k); }, ImVec2(0.0f, 0.0f), io.DisplaySize, dp, quit);
+        keys_page::draw_dialog(g_skin, io.DisplaySize, dp);
         g_show_fps = m_fps != 0;
         if (g_vsync != (m_vsync != 0)) {
             g_vsync = m_vsync != 0;

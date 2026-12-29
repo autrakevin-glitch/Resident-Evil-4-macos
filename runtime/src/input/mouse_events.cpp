@@ -1,4 +1,5 @@
 #include "input/mouse_events.h"
+#include "input/keymap_state.h"
 
 #include <SDL.h>
 
@@ -22,17 +23,38 @@ std::atomic<unsigned> g_btn_events{0};
 
 } // namespace
 
+KeyStates& key_states() {
+    static KeyStates k;
+    return k;
+}
+
 void mouse_event_feed(const SDL_Event& e) {
     if (e.type == SDL_MOUSEMOTION || e.type == SDL_MOUSEBUTTONDOWN ||
         e.type == SDL_MOUSEBUTTONUP || e.type == SDL_MOUSEWHEEL)
         g_seen.fetch_add(1, std::memory_order_relaxed);
 
+    KeyStates& ks = key_states();
     switch (e.type) {
+    case SDL_KEYDOWN:   // with Command held it is a shortcut of the system, not of the game
+        if (!e.key.repeat && !(e.key.keysym.mod & KMOD_GUI))
+            ks.press(source_index({Source::Key, (int)e.key.keysym.scancode}));
+        break;
+    case SDL_KEYUP:
+        ks.release(source_index({Source::Key, (int)e.key.keysym.scancode}));
+        break;
+    case SDL_MOUSEWHEEL: {
+        const int up = e.wheel.direction == SDL_MOUSEWHEEL_FLIPPED ? -e.wheel.y : e.wheel.y;
+        for (int i = 0; i < (up < 0 ? -up : up) && i < 3; ++i)
+            ks.notch(source_index({up > 0 ? Source::WheelUp : Source::WheelDown, 0}));
+        break;
+    }
     case SDL_MOUSEBUTTONDOWN:
         g_btn_events.fetch_add(1, std::memory_order_relaxed);
+        ks.press(source_index({Source::MouseButton, (int)e.button.button}));
         g_buttons.fetch_or(SDL_BUTTON(e.button.button), std::memory_order_relaxed);
         break;
     case SDL_MOUSEBUTTONUP:
+        ks.release(source_index({Source::MouseButton, (int)e.button.button}));
         g_buttons.fetch_and(~SDL_BUTTON(e.button.button), std::memory_order_relaxed);
         break;
     case SDL_MOUSEMOTION:
@@ -47,8 +69,10 @@ void mouse_event_feed(const SDL_Event& e) {
         // Perdre le focus relache tout : sinon un bouton enfonce au moment ou
         // l'on bascule vers une autre fenetre reste colle, et le jeu le voit
         // maintenu indefiniment.
-        if (e.window.event == SDL_WINDOWEVENT_FOCUS_LOST)
+        if (e.window.event == SDL_WINDOWEVENT_FOCUS_LOST) {
             g_buttons.store(0, std::memory_order_relaxed);
+            ks.release_all();
+        }
         break;
     default:
         break;

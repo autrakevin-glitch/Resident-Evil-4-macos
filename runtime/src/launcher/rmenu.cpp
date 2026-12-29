@@ -579,6 +579,11 @@ bool draw(std::vector<Category> &cats, State &st, const Skin &sk, Translate tr, 
         // navigation croix / clavier
         if (ImGui::IsKeyPressed(ImGuiKey_DownArrow) || ImGui::IsKeyPressed(ImGuiKey_GamepadDpadDown)) st.row = std::min(count - 1, st.row + 1);
         if (ImGui::IsKeyPressed(ImGuiKey_UpArrow) || ImGui::IsKeyPressed(ImGuiKey_GamepadDpadUp)) st.row = std::max(0, st.row - 1);
+        if (in_page) {   // headings are not choices: the cursor jumps over them
+            const bool up = ImGui::IsKeyPressed(ImGuiKey_UpArrow) || ImGui::IsKeyPressed(ImGuiKey_GamepadDpadUp);
+            while (up && st.row > 0 && cat->options[st.row].kind == Kind::Title) --st.row;
+            while (st.row < nopt && cat->options[st.row].kind == Kind::Title) ++st.row;
+        }
         const bool act = ImGui::IsKeyPressed(ImGuiKey_Enter, false) || ImGui::IsKeyPressed(ImGuiKey_GamepadFaceDown, false);   // pas de repetition : une action = une pression
         const bool left = ImGui::IsKeyPressed(ImGuiKey_LeftArrow) || ImGui::IsKeyPressed(ImGuiKey_GamepadDpadLeft);
         const bool rightk = ImGui::IsKeyPressed(ImGuiKey_RightArrow) || ImGui::IsKeyPressed(ImGuiKey_GamepadDpadRight);
@@ -592,10 +597,16 @@ bool draw(std::vector<Category> &cats, State &st, const Skin &sk, Translate tr, 
         const bool act_exit = act && st.row == nopt;
         if (in_page && st.row < nopt) {
             Option &o = cat->options[st.row];
+            if (o.kind == Kind::Keys) {
+                if (left) st.cell = 0;
+                if (rightk) st.cell = 1;
+                if (ImGui::IsKeyPressed(ImGuiKey_Delete, false) || ImGui::IsKeyPressed(ImGuiKey_Backspace, false) || ImGui::IsKeyPressed(ImGuiKey_GamepadFaceLeft, false)) o.cell_act(st.cell, true);
+            }
             if (left) step_option(o, -1, changed);
             if (rightk) step_option(o, +1, changed);
             if (act) {
-                if (o.kind == Kind::Action && (o.run_fn || o.run)) { if (o.run_fn) o.run_fn(); else o.run(); }
+                if (o.kind == Kind::Keys) o.cell_act(st.cell, false);
+                else if (o.kind == Kind::Action && (o.run_fn || o.run)) { if (o.run_fn) o.run_fn(); else o.run(); }
                 else step_option(o, +1, changed);
             }
         }
@@ -603,8 +614,9 @@ bool draw(std::vector<Category> &cats, State &st, const Skin &sk, Translate tr, 
         else if (act && !in_page && st.row < ncat) open_page(st.row);
         if (st.row != st.seen_row) {   // la ligne choisie reste visible, mais seulement quand elle change (sinon le defilement au doigt ou a la molette est annule a chaque image)
             const float ry = st.row * (rh + gap);
-            if (ry < st.scroll) st.scroll = ry;
-            if (ry + rh > st.scroll + view_h) st.scroll = ry + rh - view_h;
+            const float room = view_h > 3.0f * (rh + gap) ? rh + gap : 0.0f;   // the line "N more settings" covers the edge: one row of margin
+            if (ry - room < st.scroll) st.scroll = std::max(0.0f, ry - room);
+            if (ry + rh + room > st.scroll + view_h) st.scroll = std::min(max_scroll, ry + rh + room - view_h);
             st.seen_row = st.row;
         }
 
@@ -679,6 +691,14 @@ bool draw(std::vector<Category> &cats, State &st, const Skin &sk, Translate tr, 
             // option
             Option &o = cat->options[i];
             const bool en = is_enabled(o);
+            if (o.kind == Kind::Title) {
+                const char *t = upper(tr(o.label));
+                const float w = tw(c, t, ts);
+                txt_sh(c, ImVec2(col_x - w * 0.5f, my - ts * 0.55f), sk.title, t, ts);
+                dl->AddLine(ImVec2(pos.x + 60.0f * dp, my), ImVec2(col_x - w * 0.5f - 14.0f * dp, my), sk.line, 1.0f * dp);
+                dl->AddLine(ImVec2(col_x + w * 0.5f + 14.0f * dp, my), ImVec2(right_all - 20.0f * dp, my), sk.line, 1.0f * dp);
+                continue;
+            }
             const char *lab = upper(o.label_str.empty() ? tr(o.label) : o.label_str.c_str());
             const float lw = tw(c, lab, ts);
             const ImU32 lc = !en ? sk.off : sel ? on_col : off_col;
@@ -764,6 +784,22 @@ bool draw(std::vector<Category> &cats, State &st, const Skin &sk, Translate tr, 
                     const float t = std::clamp((io.MousePos.x - sa.x) / sw, 0.0f, 1.0f);
                     set_value(o, std::clamp(o.lo + (int)std::lround(t * (o.hi - o.lo) / (float)o.step) * o.step, o.lo, o.hi), changed);
                     st.row = i;
+                }
+            } else if (o.kind == Kind::Keys) {
+                const float gap2 = 12.0f * dp, cw = std::min((vmax - gap2) * 0.5f, 190.0f * dp);
+                for (int k = 0; k < 2; ++k) {
+                    const ImVec2 ka(vx + k * (cw + gap2), y + 2.0f * dp), kb(ka.x + cw, y + rh - 2.0f * dp);
+                    const bool here = sel && st.cell == k;
+                    dl->AddRectFilled(ka, kb, here ? sk.panel_hi : sk.panel_col, 3.0f * dp);
+                    dl->AddRect(ka, kb, here ? sk.red : sk.line, 3.0f * dp, 0, (here ? 2.0f : 1.0f) * dp);
+                    const std::string raw = o.cell_fn(k);
+                    const char *t = raw.empty() ? "-" : upper(raw.c_str());
+                    float s2 = ts * 0.9f;
+                    while (s2 > ts * 0.5f && tw(c, t, s2) > cw - 10.0f * dp) s2 *= 0.93f;
+                    txt_sh(c, ImVec2((ka.x + kb.x - tw(c, t, s2)) * 0.5f, my - s2 * 0.55f), raw.empty() ? sk.dim_text : sk.cream_hi, t, s2);
+                    const bool over = in_list && io.MousePos.x >= ka.x && io.MousePos.x <= kb.x && io.MousePos.y >= ka.y && io.MousePos.y <= kb.y;
+                    if (over && tap) { st.row = i; st.cell = k; o.cell_act(k, false); }
+                    else if (over && io.MouseReleased[1]) { st.row = i; st.cell = k; o.cell_act(k, true); }
                 }
             } else if (o.kind == Kind::Info) {
                 if (o.text_fn) txt_sh(c, ImVec2(vx, my - ts * 0.55f), sk.dim_text, upper(o.text_fn().c_str()), ts);

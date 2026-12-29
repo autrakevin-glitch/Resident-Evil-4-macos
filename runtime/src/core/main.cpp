@@ -33,6 +33,7 @@
 #include "metal_native.h"
 #include "input/input_manager.h"
 #include "input/mouse_events.h"
+#include "input/keymap_state.h"
 #include "input/re4_context.h"
 #include "input/touch_overlay.h"
 #include "input/touch_source.h"
@@ -403,6 +404,7 @@ void pump_input(HostLoop &L) {
     }
   }
 #endif
+  rt::input::test_events_tick(L.hv.window);
   while (SDL_PollEvent(&ev)) {
 #if defined(__APPLE__)
     if (ev.type == SDL_WINDOWEVENT) {
@@ -463,7 +465,7 @@ void pump_input(HostLoop &L) {
     // commandes Wii : accelerometre ou glisser au couteau, en centiemes de g (touch_source.cpp)
     const float g = rt::input::wii_accel_g();
     const uint16_t cg = (uint16_t)(g <= 0.0f ? 0.0f : g >= 600.0f ? 60000.0f : g * 100.0f);
-    nj::native::pad({p.buttons, p.stick_x, p.stick_y, p.substick_x, p.substick_y, p.trigger_l, p.trigger_r, cg});
+    nj::native::pad({(uint16_t)(p.buttons | rt::input::gc_buttons(p.keys)), p.stick_x, p.stick_y, p.substick_x, p.substick_y, p.trigger_l, p.trigger_r, cg});
   }
 }
 
@@ -1165,6 +1167,21 @@ void present_frame(HostLoop &L) {
   nj_wipe(GL_COLOR_BUFFER_BIT);
   glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
 #endif
+  if (const std::string shot = rt::input::test_events_shot(); !shot.empty()) {   // NJ_TEST_EVENTS: the window with the menu
+    int w = 0, h = 0;
+    const bool native = rt::metal_native::active();
+    if (native) rt::metal_native::request_shot(shot);
+    else SDL_GL_GetDrawableSize(L.hv.window, &w, &h);
+    if (SDL_Surface *s = native ? nullptr : SDL_CreateRGBSurfaceWithFormat(0, w, h, 32, SDL_PIXELFORMAT_ABGR8888)) {
+      std::vector<unsigned char> px((size_t)w * h * 4);
+      nj_fbo(GL_READ_FRAMEBUFFER, 0);
+      glReadPixels(0, 0, w, h, GL_RGBA, GL_UNSIGNED_BYTE, px.data());
+      for (int y = 0; y < h; ++y)
+        std::memcpy((char *)s->pixels + (size_t)y * s->pitch, &px[(size_t)(h - 1 - y) * w * 4], (size_t)w * 4);
+      SDL_SaveBMP(s, shot.c_str());
+      SDL_FreeSurface(s);
+    }
+  }
   const auto s0 = std::chrono::steady_clock::now();
   nj_before_swap();
 #ifdef NJ_GLES

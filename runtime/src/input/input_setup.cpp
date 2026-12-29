@@ -1,5 +1,5 @@
 // Sources d'entree selon la configuration (input_mode), puis les sources toujours presentes.
-#include "bindings.h"
+#include "input/bindings.h"
 #include "input/input_manager.h"
 #include "sources/autostart_source.h"
 #include "sources/debug_menu_skip_source.h"

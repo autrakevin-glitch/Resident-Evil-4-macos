@@ -6,7 +6,8 @@
 #include <mutex>
 #include "mouse_keyboard_source.h"
 
-#include "../bindings.h"
+#include "input/keymap_state.h"
+#include "input/input_manager.h"
 #include "input/mouse_turn.h"
 #include "input/mouse_events.h"
 #include "input/wii_pointer.h"
@@ -72,6 +73,28 @@ void clamp_wide(bool wide) {
 
 // Amplitude d'un stick GameCube : le jeu attend -128..127.
 constexpr int kStickFull = 96;   // un peu en deca du maximum, comme un vrai stick
+
+// PADClamp only lets 15..59 of the C stick through and the game ignores the first 10 of what is left. Without this, the first movement of the mouse did nothing and the view then went
+// through its whole range in a few points.
+// The first 2 % does nothing: the view must not leave Leon because the hand trembles.
+float camera_stick(float v) {
+    const float a = std::fabs(v);
+    return a < 0.02f ? 0.0f : std::copysign((25.5f + 34.0f * (a - 0.02f) / 0.98f) / (float)kStickFull, v);
+}
+
+// What the game is showing, for the bindings. Quick-time events and texts are read in the game's memory (re4_context.cpp).
+Situation situation() {
+    Situation s;
+    const Re4Context c = re4_context_read();
+    if (!c.valid) return s;
+    s.qte = c.qte != Re4Qte::None;
+    s.ctx = c.mode == Re4Mode::Gameplay && c.player ? CtxScene : c.mode == Re4Mode::Event || c.mode == Re4Mode::Movie ? CtxCutscene : CtxMenu;
+    // The label of an offered action (TAKE, CHECK) is a message too, but the player goes on walking.
+    s.text = c.text_wait && !c.prompt && !s.qte;
+    s.aiming = c.aiming;
+    s.binoculars = c.binoculars;
+    return s;
+}
 
 } // namespace
 
@@ -172,75 +195,34 @@ void KbmSource::poll(PadState pads[4]) {
         pads[0] = PadState{};
         return;
     }
-    // Boutons et position pris sur les evenements : SDL_GetMouseState
-    // dependait du focus et du mode de capture, et rendait un masque vide.
-    int mx = 0, my = 0;
-    mouse_position(&mx, &my);
-    const uint32_t mb = mouse_buttons();
-    const Uint8* keys = SDL_GetKeyboardState(nullptr);
-
     pads[0].err = 0;
+    const uint32_t mb = mouse_buttons();
 
-    float sx = 0.f, sy = 0.f, cx = 0.f, cy = 0.f;
+    // Which actions are on, for what the game is showing now (bindings.cpp: each action says when it listens).
+    static Resolver resolver;
+    InputHub& hub = InputHub::get();
+    const uint32_t next_pub = hub.next_publication(), last_read = hub.last_read();
+    KeyStates& ks = key_states();
+    ks.step(next_pub, last_read, SDL_GetTicks());
+    Situation sit = situation();
+    const Resolved r = resolver.step(keymap(), ks, sit, next_pub, last_read);
+    sit.ctx = r.ctx;
+    if (r.any) nj::runtime::gfx::g_last_device = 0;   // comme LastUsedDevice de l'UHD
+    pads[0].keys = r.keys;
+    // The title and the movies read the pad itself, not the logical keys.
+    if (sit.ctx == CtxMenu && (r.keys & lk(LK_OK))) pads[0].buttons |= 0x0100;
+    if (sit.ctx == CtxCutscene && (r.keys & lk(LK_EV_CANCEL))) pads[0].buttons |= 0x1000;
+
+    float sx = r.x, sy = r.y, cx = r.cx, cy = r.cy;
     bool aim_by_mouse = false;
 
-    int tl = 0, tr = 0;
-
-    size_t nact = 0;
-    const Action* acts = actions_table(&nact);
-    // Quelles liaisons se sont declenchees. Sans ce detail, un bouton qui
-    // clignote ne dit pas *d'ou* il vient, et on corrige au hasard.
-    static std::vector<const char*> dbg_names;
-    dbg_names.clear();
-
-    // NJ_FAKEAIM=1 : maintient la visee comme si le clic droit etait
-    // enfonce, des que le jeu dessine une scene. Le clic synthetise depuis
-    // PowerShell n'atteignait la fenetre qu'une fois sur trois - un test qui
-    // echoue silencieusement est pire que pas de test. Ici il n'y a ni focus
-    // ni fenetre dans la boucle.
-    // NJ_FAKEAIM=1 : maintient la visee des que le jeu dessine une scene,
-    // sans dependre du focus de la fenetre. Utilise la **meme** detection que
-    // le reste du runtime : la copie locale qu'il y avait ici n'a jamais
-    // arme, et son silence ressemblait a un resultat.
+    // NJ_FAKEAIM=1 (essais) : la visee est tenue des que le jeu dessine une scene, sans dependre du focus de la fenetre.
     const bool fake_aim = NJ_ENV("NJ_FAKEAIM") != nullptr && game_in_scene();
+    if (fake_aim) pads[0].keys |= lk(LK_KAMAE);
+    int tl = r.knife ? 255 : 0, tr = r.aim || fake_aim ? 255 : 0;
+    if (sit.ctx != CtxScene) tl = tr = 0;
 
-    for (const Binding& b : bindings_get()) {
-        bool down = false;
-        if (fake_aim && b.action >= 0 && (size_t) b.action < nact &&
-            acts[b.action].target == Target::TriggerR)
-            down = true;
-        switch (b.src.kind) {
-        case Source::Key:
-            down = keys && keys[b.src.code] != 0;
-            break;
-        case Source::MouseButton:
-            down = (mb & SDL_BUTTON(b.src.code)) != 0;
-            break;
-        default:
-            // La molette arrive par evenement, pas par etat : elle sera
-            // branchee quand la boucle d'evenements la relaiera ici. La
-            // liaison existe deja dans la table, donc rien a changer alors.
-            break;
-        }
-        if (!down || b.action < 0 || (size_t) b.action >= nact)
-            continue;
-        nj::runtime::gfx::g_last_device = 0;   // comme LastUsedDevice de l'UHD
-        if (dbg_names.size() < 12)
-            dbg_names.push_back(acts[b.action].name);
-
-        const Action& a = acts[b.action];
-        switch (a.target) {
-        case Target::Button:    pads[0].buttons |= a.bits; break;
-        case Target::StickX:    sx += a.sign; break;
-        case Target::StickY:    sy += a.sign; break;
-        case Target::SubStickX: cx += a.sign; break;
-        case Target::SubStickY: cy += a.sign; break;
-        case Target::TriggerL:  tl = 255; pads[0].buttons |= a.bits; break;
-        case Target::TriggerR:  tr = 255; pads[0].buttons |= a.bits; break;
-        }
-    }
-
-    // NJ_KNIFE_MOUSE : en joue (arme ou couteau), les touches de deplacement ne visent plus
+    // En joue (arme ou couteau), les touches de deplacement ne visent plus : c'est la souris.
     if (tr == 255 || tl == 255)
         sx = sy = 0.f;
 
@@ -274,7 +256,10 @@ void KbmSource::poll(PadState pads[4]) {
             const float v = e ? (float) std::atof(e) : 0.0f;
             return kAimGainPerPixel * (v > 0.0f ? v : 1.0f);
         }();
-        static const float inv = NJ_ENV("NJ_AIM_INV") ? -1.0f : 1.0f;
+        const auto& conf = nj::runtime::Config::get();   // F10: speed and direction, changed at any time
+        const float aim_speed = conf.mouse_sensitivity;
+        static const bool inv_env = NJ_ENV("NJ_AIM_INV") != nullptr;
+        const float inv = inv_env != conf.mouse_invert_y ? -1.0f : 1.0f;
         static float ax = 0.f, ay = 0.f;
         static bool grabbed = false;
 
@@ -298,14 +283,9 @@ void KbmSource::poll(PadState pads[4]) {
         // re4_tweaks : la souris n'est plus bornee par l'amplitude du stick.
         // Quand elle est active, elle remplace le pilotage du stick en X.
         {
-            static Uint64 last = 0;
-            const Uint64 now = SDL_GetPerformanceCounter();
-            const double freq = (double) SDL_GetPerformanceFrequency();
-            const float dt = last ? (float) ((now - last) / freq) : 0.0f;
-            last = now;
             if (!::nj_aim_ready(tr == 255 || tl == 255))   // NJ_AIM_READY : animation de mise en joue
                 dx = dy = 0;
-            mouse_turn_apply(dx, dy, dt, tr == 255 || tl == 255 || fake_ptr);
+            mouse_turn_apply(dx, tr == 255 || tl == 255 || fake_ptr, sit.ctx == CtxScene && !sit.binoculars && !sit.qte);
         }
 
         // Visee au doigt : seulement avec le pointeur Wii (la visee GameCube garde le stick tactile).
@@ -315,7 +295,7 @@ void KbmSource::poll(PadState pads[4]) {
         const bool aiming = (tr == 255) || fake_ptr || touch_aim;
         if (fake_ptr) {
             tr = 255;
-            pads[0].buttons |= 0x0020;
+            pads[0].keys |= lk(LK_KAMAE);
         }
 
         // La capture de souris ne doit **pas** suivre l'etat de visee.
@@ -382,6 +362,37 @@ void KbmSource::poll(PadState pads[4]) {
             clamp_wide(nj::runtime::gfx::g_aim_mode == 1 && nj::runtime::gfx::g_stick_aim > 0 &&
                        nj::runtime::input::re4_aiming());
         }
+        // Not aiming: the mouse looks around like the C stick. The view stays where the hand left it for a moment, then the game
+        // brings it back behind Leon. With the binoculars it is the main stick that looks.
+        {
+            static float lx = 0.0f, ly = 0.0f;
+            static Uint32 moved = 0, before = 0;
+            const Uint32 t = SDL_GetTicks();
+            const float dt = std::min(0.1f, (float)(t - before) / 1000.0f);
+            before = t;
+            const bool free_look = sit.ctx == CtxScene && !aiming && tl != 255;
+            if (!free_look || (conf.mouse_look != 1 && !sit.binoculars)) {
+                lx = ly = 0.0f;
+            } else {
+                // The whole range of the view takes 950 points of mouse movement at speed 100: 3 cm with a mouse of 800 DPI.
+                const float k = (sit.binoculars ? 0.006f : 1.0f / 950.0f) * conf.camera_sensitivity;
+                if (dx || dy) moved = t;
+                lx = std::clamp(lx + (float)dx * k, -1.0f, 1.0f);
+                ly = std::clamp(ly - (float)dy * k * inv, -1.0f, 1.0f);
+                if (t - moved > (sit.binoculars ? 60u : 450u)) {
+                    const float keep = std::exp(-dt * (sit.binoculars ? 14.0f : 5.0f));
+                    lx = std::fabs(lx) < 0.02f ? 0.0f : lx * keep;
+                    ly = std::fabs(ly) < 0.02f ? 0.0f : ly * keep;
+                }
+                if (sit.binoculars) {
+                    if (lx != 0.0f || ly != 0.0f) { sx = lx; sy = ly; }
+                } else {
+                    if (cx == 0.0f) cx = camera_stick(lx);
+                    if (cy == 0.0f) cy = camera_stick(ly);
+                }
+                if (lx != 0.0f || ly != 0.0f) nj::runtime::gfx::g_last_device = 0;
+            }
+        }
         const bool knife_aim = tl == 255 && tr != 255;   // couteau : la souris passe par le stick
         if (knife_aim) {
             ::nj_knife_mouse((float) dx, -(float) dy * inv);   // NJ_KNIFE_DIRECT
@@ -417,7 +428,7 @@ void KbmSource::poll(PadState pads[4]) {
                 const auto& cf = nj::runtime::Config::get();
                 const float fr = (aiming && wii_pointer_target())
                                      ? std::max(0.0f, 1.0f - (float) cf.wii_friction / 100.0f) : 1.0f;
-                const float k = wsens * cf.wii_sensitivity * fr;
+                const float k = wsens * cf.wii_sensitivity * aim_speed * fr;
                 // Vitesse du mod UHD : 0,15 point de l'ecran Wii (512 x 448) par unite de JOY, et
                 // (0,5 + MOUSE_SENS/10). Mais JOY n'est pas la souris brute : re4_tweaks y met
                 // brut/10 x MOUSE_SENS x 0,5 / deltaTime (0,5 a 60 i/s), soit 1,5 x brut au reglage
@@ -438,8 +449,8 @@ void KbmSource::poll(PadState pads[4]) {
             // Nunchuk : stick +-127 sans octogone (KPAD 0,05 / 0,95) pendant la visee.
             clamp_wide(aiming);
         } else if (aiming) {
-            ax += (float) dx * sens;
-            ay -= (float) dy * sens * inv;
+            ax += (float) dx * sens * aim_speed;
+            ay -= (float) dy * sens * aim_speed * inv;
             ax = ax < -1.f ? -1.f : (ax > 1.f ? 1.f : ax);
             ay = ay < -1.f ? -1.f : (ay > 1.f ? 1.f : ay);
             // La souris prend la main sur les touches : en visee, ZQSD ne doit
@@ -491,9 +502,6 @@ void KbmSource::poll(PadState pads[4]) {
         pads[0].stick_y = past_deadzone(y);
     }
 
-    pads[0].trigger_l = (uint8_t) tl;
-    pads[0].trigger_r = (uint8_t) tr;
-
     // NJ_INPUTDBG=1 : dit ce que la manette presentee au jeu contient, des
     // qu'elle change. Sans ca, "on ne peut pas viser" est indiscernable de
     // "la touche n'arrive pas", "le bit est faux" ou "le jeu l'ignore" - et
@@ -504,17 +512,15 @@ void KbmSource::poll(PadState pads[4]) {
     if (dbg) {
         static uint16_t last_b = 0xFFFF;
         static int8_t last_x = 127, last_y = 127;
-        if (pads[0].buttons != last_b || pads[0].stick_x != last_x ||
+        static uint64_t last_k = 0;
+        if (pads[0].buttons != last_b || pads[0].keys != last_k || pads[0].stick_x != last_x ||
             pads[0].stick_y != last_y) {
             last_b = pads[0].buttons;
+            last_k = pads[0].keys;
             last_x = pads[0].stick_x;
             last_y = pads[0].stick_y;
-            NJ_PRINTF("[Input] boutons=%04X%s stick=(%d,%d) gachettes=(%d,%d) souris=%02X",
-                   pads[0].buttons, (pads[0].buttons & 0x20) ? " VISEE(R)" : "",
-                   pads[0].stick_x, pads[0].stick_y, tl, tr, mb);
-            for (const char* n : dbg_names)
-                NJ_PRINTF(" %s", n);
-            NJ_PRINTF("\n");
+            NJ_PRINTF("[Input] ctx=%d boutons=%04X touches=%010llX stick=(%d,%d) c=(%d,%d) souris=%02X\n", sit.ctx, pads[0].buttons,
+                      (unsigned long long) pads[0].keys, pads[0].stick_x, pads[0].stick_y, pads[0].substick_x, pads[0].substick_y, mb);
             fflush(stdout);
         }
     }

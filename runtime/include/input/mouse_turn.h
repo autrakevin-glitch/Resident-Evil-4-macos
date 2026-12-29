@@ -18,12 +18,15 @@
 // soit rot.y a pPL->0xA4. re4_tweaks nomme ce meme champ `ang_A0` dans l'UHD :
 // les deux versions partagent la disposition a cet endroit.
 
+struct MMU;
+
 namespace nj::runtime::input {
 
-// Appelee une fois par tour de boucle hote, avec le deplacement horizontal de
-// la souris depuis l'appel precedent. Ne fait rien si NJ_MOUSETURN n'est pas
-// mis, si le pointeur joueur est nul, ou si le jeu n'est pas en scene.
-void mouse_turn_apply(int dx, int dy, float dt, bool aiming);
+// Called once per turn of the host loop with the points the mouse moved sideways. `allowed`: the player walks around freely.
+void mouse_turn_apply(int dx, bool aiming, bool allowed);
+
+// Called when the game reads its pad, on its own thread: turns the player, and the camera behind him, by what the mouse moved.
+void mouse_turn_read(MMU& mmu);
 
 bool mouse_turn_enabled();
 

@@ -1949,6 +1949,103 @@ static bool same(const GxVertex& a, const GxVertex& b) {
            eq(a.color, b.color, 4) && eq(a.tex[0], b.tex[0], 2) && a.posMtxIdx == b.posMtxIdx &&
            a.pretransformed == b.pretransformed && !std::memcmp(a.texMtxIdx, b.texMtxIdx, 8);
 }
+// Same loader for the recompiled game, whose vertex arrays are still big-endian in guest RAM (g_native_arrays false).
+// It fills `out` and the array spans exactly as the generic loop of DecodeDraw would, so the decode cache and geometry
+// hash that follow are unchanged. NJ_FASTDEC=0: off. NJ_FASTDEC=check: run both and compare.
+static int guest_mode() {   // 0 off, 1 check, 2 on
+    static const int m = [] {
+        const char* e = NJ_ENV("NJ_FASTDEC");
+        return !e ? 2 : e[0] == 'c' ? 1 : e[0] == '0' ? 0 : 2;
+    }();
+    return m;
+}
+static bool decode_guest(const RawDraw& r, std::vector<GxVertex>& out, const uint8_t* mem, uint32_t mem_hi,
+                         float nrm_k, SpanTrack* trk) {
+    const VtxFormat& f = r.vat;
+    if (g_native_arrays || !mem || !r.overlays.empty() || !r.mtx.pos_bank.empty() || f.pnmtx_idx || r.count == 0) return false;
+    for (int t = 0; t < 8; ++t) if (f.tmtx_idx[t]) return false;
+    if (f.pos.mode != AttrMode::Idx16 || f.pos.comp != CompType::S16 || !f.pos.cnt) return false;
+    const bool hn = f.nrm.mode != AttrMode::None, hc = f.clr[0].mode != AttrMode::None, ht = f.tex[0].mode != AttrMode::None;
+    if (hn && (f.nrm.mode != AttrMode::Idx16 || f.nrm_idx3 || f.nrm.cnt || (f.nrm.comp != CompType::S8 && f.nrm.comp != CompType::S16)))
+        return false;
+    if (hc && f.clr[0].mode != AttrMode::Idx16) return false;
+    if (f.clr[1].mode != AttrMode::None) return false;
+    if (ht && (f.tex[0].mode != AttrMode::Idx16 || f.tex[0].comp != CompType::S16 || !f.tex[0].cnt)) return false;
+    for (int t = 1; t < 8; ++t) if (f.tex[t].mode != AttrMode::None) return false;
+    if (r.mtx.single && !xfgpu_on()) return false;   // CPU transform: left to the generic loop
+
+    const bool use_n = hn && r.uses_normals, n8 = f.nrm.comp == CompType::S8;
+    const size_t vsz = 2 + (hn ? 2 : 0) + (hc ? 2 : 0) + (ht ? 2 : 0);
+    if (r.bytes->size() < vsz * r.count) return false;
+    const float ip = 1.0f / (float)(1 << f.pos.frac), it = 1.0f / (float)(1 << f.tex[0].frac);
+    const uint32_t len[4] = {6, n8 ? 3u : 6u, (uint32_t)color_bytes(f.clr[0].comp), 4};
+    const int arr[4] = {0, 1, 2, 4};
+    uint32_t lo[4] = {~0u, ~0u, ~0u, ~0u}, hi[4] = {0, 0, 0, 0};
+    bool inside = true;
+    auto fetch = [&](int a, uint32_t idx) -> const uint8_t* {
+        const uint32_t pa = (r.arr.base[arr[a]] + idx * r.arr.stride[arr[a]]) & 0x3FFFFFFFu;
+        if (pa + len[a] >= mem_hi) { inside = false; return nullptr; }
+        lo[a] = std::min(lo[a], pa);
+        hi[a] = std::max(hi[a], pa + len[a]);
+        return mem + pa;
+    };
+    auto u16 = [](const uint8_t* p) -> uint16_t { uint16_t v; std::memcpy(&v, p, 2); return __builtin_bswap16(v); };
+    auto s16 = [&u16](const uint8_t* p) { return (float)(int16_t)u16(p); };
+    out.resize(r.count);
+    const uint8_t* q = r.bytes->data();
+    for (uint32_t i = 0; i < r.count; ++i) {
+        GxVertex& v = out[i];
+        v = GxVertex{};
+        v.posMtxIdx = r.mtx_idx_pos;
+        std::memcpy(v.texMtxIdx, r.mtx_idx_tex, 8);
+        v.has_pos = true;
+        const uint8_t* p = fetch(0, u16(q));
+        q += 2;
+        if (!p) break;
+        for (int k = 0; k < 3; ++k) v.pos[k] = s16(p + 2 * k) * ip;
+        if (hn) {
+            if (use_n) {
+                if (!(p = fetch(1, u16(q)))) break;
+                v.has_nrm = true;
+                for (int k = 0; k < 3; ++k) v.norm[k] = n8 ? (float)(int8_t)p[k] : s16(p + 2 * k);
+            }
+            q += 2;
+        }
+        if (hc) {
+            if (!(p = fetch(2, u16(q)))) break;
+            q += 2;
+            float col[4] = {1, 1, 1, 1};
+            decode_color(p, f.clr[0].comp, col);
+            v.has_color = true;
+            std::memcpy(v.color, col, sizeof col);
+        }
+        if (ht) {
+            if (!(p = fetch(3, u16(q)))) break;
+            q += 2;
+            v.has_tex[0] = true;
+            v.tex[0][0] = s16(p) * it;
+            v.tex[0][1] = s16(p + 2) * it;
+        }
+        std::memcpy(v.obj_pos, v.pos, sizeof v.obj_pos);
+        for (int j = 0; j < 3; ++j) v.obj_norm[j] = v.norm[j] * nrm_k;
+        v.pretransformed = r.mtx.single;
+    }
+    if (!inside) { out.clear(); return false; }   // outside MEM1: generic loop
+    if (trk)
+        for (int a = 0; a < 4; ++a)
+            if (hi[a]) trk->add(r.arr.base[arr[a]], lo[a], hi[a] - lo[a]);
+    return true;
+}
+static void report_guest_check(const std::vector<GxVertex>& slow, const std::vector<GxVertex>& quick) {
+    static std::atomic<uint64_t> checked{0}, bad{0};
+    bool diff = slow.size() != quick.size();
+    for (size_t i = 0; !diff && i < slow.size(); ++i) diff = !same(slow[i], quick[i]);
+    if (diff) ++bad;
+    const uint64_t n = ++checked;
+    if (n == 1 || (n % 5000) == 0 || (diff && bad.load() <= 5))
+        NJ_LOG << "[FASTDEC] verificados=" << n << " distintos=" << bad.load() << std::endl;
+}
+
 // Verification a la sortie de DecodeDraw : compare ce que l'ancien chemin a produit au chargeur rapide.
 struct Check {
     GxOp& c;
@@ -2436,8 +2533,19 @@ void DecodeDraw(GxOp& c) {
     };
     const size_t end = buf.size();
     size_t off = 0;
-    c.vertices.reserve(size_t(r.count));
-    for (uint32_t i = 0; i < r.count; ++i) {
+    std::vector<GxVertex> checked;
+    bool fast = false;
+    if (ncp::guest_mode() == 2)
+        fast = ncp::decode_guest(r, c.vertices, mem_base, mem_hi, nrm_k, trk);
+    else if (ncp::guest_mode() == 1)
+        ncp::decode_guest(r, checked, mem_base, mem_hi, nrm_k, nullptr);
+    if (fast) {
+        if (r.mtx.single) g_prof_xf_single += r.count;
+        else g_prof_xf_none += r.count;
+    } else {
+        c.vertices.reserve(size_t(r.count));
+    }
+    for (uint32_t i = 0; !fast && i < r.count; ++i) {
         // Initialise : un format de position XY (menus, HUD, quads plein ecran) n'ecrit que pos[0] et pos[1] ;
         // pos[2] gardait ce que la pile contenait (0 ou une valeur absurde, selon l'execution), le cache de
         // decodage le conservait, et la passe de finition de r101 (z = 1e27) etait rejetee : filtre jaune (28/10).
@@ -2524,6 +2632,7 @@ void DecodeDraw(GxOp& c) {
         }
         c.vertices.push_back(v);
     }
+    if (!checked.empty()) ncp::report_guest_check(c.vertices, checked);
     // Empreinte du contenu (geometrie residente) : seulement si aucun sommet n'a ete transforme
     // par le processeur (chemin nuanceur a matrice unique ou sans matrice) et hors copie volatile.
     // Champ par champ : les octets de bourrage de GxVertex ne sont pas initialises.

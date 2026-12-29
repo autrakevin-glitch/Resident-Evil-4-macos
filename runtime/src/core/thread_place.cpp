@@ -26,6 +26,9 @@ using namespace nj::obf_litteraux;   // "texte"_g : chiffre dans le binaire
 #include <sys/syscall.h>
 #include <unistd.h>
 #endif
+#if defined(__APPLE__)
+#include <pthread/qos.h>
+#endif
 #if defined(__linux__)
 #include <dlfcn.h>
 #include <sched.h>
@@ -284,6 +287,22 @@ void thread_started(const char *name) {
     const int tid = current_tid();
     if (jeu) g_tid_jeu = tid;
     if (lecture) g_tid_lecture = tid;
+
+#if defined(__APPLE__)
+    // New threads start at the default class, which macOS may move to the efficiency cores, about half as fast: the
+    // picture then waits for the reading or the game. Same class as the main thread for both; the decoding helpers
+    // just below, so that they never push them aside. NJ_QOS=0: as before.
+    static const bool qos_on = [] {
+        const char *e = NJ_ENV("NJ_QOS");
+        return !(e && e[0] == '0');
+    }();
+    if (qos_on) {
+        if (jeu || lecture) pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0);
+        else if (!std::strcmp(name, "decodage"_g)) pthread_set_qos_class_self_np(QOS_CLASS_USER_INITIATED, 0);
+        else if (!std::strcmp(name, "nettoyage"_g) || !std::strcmp(name, "texhd"_g))
+            pthread_set_qos_class_self_np(QOS_CLASS_UTILITY, 0);
+    }
+#endif
 
 #if defined(__linux__)
     if (jeu || lecture || tag == 'h') {

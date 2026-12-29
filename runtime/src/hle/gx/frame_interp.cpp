@@ -42,8 +42,6 @@ using namespace nj::obf_litteraux;   // "texte"_g : chiffre dans le binaire
 #include <memory>
 #include <mutex>
 #include <thread>
-#include <unordered_map>
-#include <unordered_set>
 
 #include "runtime/env.h"
 #include "runtime/njprof.h"
@@ -65,6 +63,9 @@ bool s_pending_final = false;         // l'image intermediaire est montree : B r
 Clock::time_point s_final_at{};       // heure prevue de B
 double s_render_s = 0.015;            // cout mesure d'un rendu d'image (moyenne glissante)
 double s_parse_s = 0.010;             // cout mesure de l'analyse d'une image du jeu
+double s_final_s = 0.010;             // the same for the second drawing of a picture, much cheaper than the first
+double s_prepare_s = 0.003;           // measured cost of matching the objects of two pictures (moving average)
+bool s_parse_beside = false;          // the game's commands are read by another thread
 std::unique_ptr<GxRegs> s_snap;       // etat du rendu avant B (= fin de A)
 
 // NJ_FI_TEST=1 (banc FifoReplay) : cadence et budget figes, pour que deux rejeux donnent les memes images.
@@ -81,6 +82,22 @@ bool test_mode() {
 bool affordable(double elapsed) {
     if (test_mode())
         return true;
+    // With its own reading thread (gx.cpp) the game no longer waits for this one: the reading runs beside the drawing and
+    // takes nothing from it, and an extra picture does not slow the game down. What must fit is the matching of the
+    // objects and the two drawings, even with the game at 24. NJ_FI_BUDGET=0: previous rule.
+    static const bool old_rule = [] {
+        const char* e = NJ_ENV("NJ_FI_BUDGET");
+        return e && e[0] == '0';
+    }();
+    // The second drawing finds textures and vertices already sent. Counting it like the first refused pictures that fit,
+    // and a refusal never measures the second again, so it went on until the scene got lighter. NJ_FI_BUDGET=1: as before.
+    static const bool same_cost = [] {
+        const char* e = NJ_ENV("NJ_FI_BUDGET");
+        return e && e[0] == '1';
+    }();
+    if (s_parse_beside && !old_rule)
+        return s_period < 1.0 / 24.0 &&
+               elapsed + (same_cost ? s_render_s : std::min(s_final_s, s_render_s)) + s_prepare_s < s_period * 0.95;
     return s_period < 1.0 / 28.5 && elapsed + s_render_s + s_parse_s < s_period * 0.95;
 }
 
@@ -119,8 +136,8 @@ void timed_render(FrameRenderer* r) {
 // ---- Analyse d'une image : ce qui identifie chaque dessin --------------------------------------------------
 
 struct DrawInfo {
-    uint64_t sig;     // forme + etat du nuanceur + textures
-    uint64_t full, loose;   // sig as analyzed, and without the texture addresses (see relax_orphans)
+    uint64_t full;    // forme + etat du nuanceur + textures
+    uint64_t loose;   // the same without the texture addresses (see group_draws)
     float t[3];       // translation de la matrice (espace vue) ; 0 sans matrice deportee
     bool mtx;         // matrice deportee sur le nuanceur (xf_gpu)
     bool persp;       // en projection perspective (la scene 3D)
@@ -254,7 +271,7 @@ void analyze(const std::vector<GxOp>& f, std::vector<DrawInfo>& out, std::vector
             }
             DrawInfo d{};
             const uint64_t shape = draw_shape_key(c);
-            d.sig = d.full = mix64(shape, sh);
+            d.full = mix64(shape, sh);
             d.loose = mix64(shape, sl);
             d.mtx = c.xf_gpu;
             d.persp = !ortho;
@@ -352,6 +369,117 @@ struct Verdict {
     bool ok() const { return draws > 0 && matched * 2 >= draws && turned * 10 <= matched * 3; }
 };
 
+// Signature -> number, in one flat table: a busy scene has 16 000 draws, and one heap node per draw (unordered_map of
+// vectors) cost several milliseconds per picture.
+class SigTable {
+public:
+    void reset(size_t n) {
+        size_t cap = 64;
+        while (cap < n * 2)
+            cap *= 2;
+        m_key.assign(cap, 0);
+        m_val.assign(cap, 0);
+        m_count = 0;
+    }
+    uint32_t add(uint64_t k) {
+        const size_t p = slot(k);
+        if (!m_val[p]) {
+            m_key[p] = k;
+            m_val[p] = ++m_count;
+        }
+        return m_val[p] - 1;
+    }
+    uint32_t count() const { return m_count; }
+private:
+    size_t slot(uint64_t k) const {
+        const size_t mask = m_key.size() - 1;
+        size_t p = (size_t) ((k * 0x9E3779B97F4A7C15ull) >> 32) & mask;
+        while (m_val[p] && m_key[p] != k)
+            p = (p + 1) & mask;
+        return p;
+    }
+    std::vector<uint64_t> m_key;
+    std::vector<uint32_t> m_val;   // number + 1; 0 = free
+    uint32_t m_count = 0;
+};
+
+// 3D draws of both pictures grouped by signature.
+struct Groups {
+    std::vector<uint32_t> of_b;       // group of each draw of B (2D draws: unused)
+    std::vector<uint32_t> start;      // members of A of group g: list[start[g]] .. list[start[g + 1]], in draw order
+    std::vector<uint32_t> list;
+    std::vector<uint32_t> in_b;       // number of draws of B
+    uint32_t in_a(uint32_t g) const { return start[g + 1] - start[g]; }
+};
+SigTable s_table;
+Groups s_groups;
+
+// A texture the game rewrites on every picture (shadow, reflection) often lives in two buffers used in turn: every draw
+// that reads it changes signature each time. Draws left without a namesake in the other picture are compared again
+// without the texture addresses; the others keep the strict signature. NJ_FI_SIG=0 or 1: strict only.
+void group_draws() {
+    static std::vector<uint32_t> ga, gb;
+    static std::vector<uint8_t> seen;   // 1: in A, 2: in B
+    static const bool strict = [] {
+        const char* e = NJ_ENV("NJ_FI_SIG");
+        return e && (e[0] == '0' || e[0] == '1');
+    }();
+    const size_t na = s_info_a.size(), nb = s_info_b.size();
+    ga.assign(na, 0);
+    gb.assign(nb, 0);
+    s_table.reset(na + nb);
+    seen.assign(na + nb + 1, 0);
+    for (size_t i = 0; i < na; ++i)
+        if (s_info_a[i].persp)
+            seen[ga[i] = s_table.add(s_info_a[i].full)] |= 1;
+    for (size_t j = 0; j < nb; ++j)
+        if (s_info_b[j].persp)
+            seen[gb[j] = s_table.add(s_info_b[j].full)] |= 2;
+    uint32_t groups = s_table.count();
+    if (!strict) {
+        // Separate table for the loose signatures: numbers follow those of the strict ones.
+        static SigTable loose;
+        const uint32_t base = groups;
+        bool cleared = false;
+        auto relax = [&](const std::vector<DrawInfo>& v, std::vector<uint32_t>& g, uint8_t mine) {
+            for (size_t i = 0; i < v.size(); ++i)
+                if (v[i].persp && seen[g[i]] == mine) {
+                    if (!cleared) {
+                        loose.reset(na + nb);
+                        cleared = true;
+                    }
+                    g[i] = base + loose.add(v[i].loose);
+                }
+        };
+        bool orphan_b = false;
+        for (size_t j = 0; j < nb && !orphan_b; ++j)
+            orphan_b = s_info_b[j].persp && seen[gb[j]] == 2;
+        if (orphan_b) {
+            relax(s_info_b, gb, 2);
+            relax(s_info_a, ga, 1);
+            groups += loose.count();
+        }
+    }
+    Groups& G = s_groups;
+    G.start.assign(groups + 1, 0);
+    G.in_b.assign(groups, 0);
+    for (size_t i = 0; i < na; ++i)
+        if (s_info_a[i].persp)
+            ++G.start[ga[i] + 1];
+    for (size_t g = 1; g < G.start.size(); ++g)
+        G.start[g] += G.start[g - 1];
+    G.list.resize(G.start.back());
+    static std::vector<uint32_t> at;
+    at.assign(G.start.begin(), G.start.end());
+    for (size_t i = 0; i < na; ++i)
+        if (s_info_a[i].persp)
+            G.list[at[ga[i]]++] = (uint32_t) i;
+    for (size_t j = 0; j < nb; ++j)
+        if (s_info_b[j].persp)
+            ++G.in_b[gb[j]];
+    G.of_b.swap(gb);
+}
+
 // Pairing of identical meshes (posts, planks, gate halves). Matching "the first one close enough" crosses instances as
 // soon as culling changes their order, and the in-between picture then draws them halfway between two places.
 // Draws whose signature appears once in both frames tell how the camera moved; with that movement, each static
@@ -362,8 +490,7 @@ constexpr int kNoMatch = -1, kOldRule = -2;
 
 // pair[j] : index in s_info_a for s_info_b[j], kNoMatch, or kOldRule (leave it to the loop below).
 // cam_out / have_cam: the camera movement from A to B, when it could be estimated.
-std::vector<int> pair_instances(const std::unordered_map<uint64_t, std::vector<uint32_t>>& a_by_sig, float cam_out[12],
-                                bool& have_cam) {
+std::vector<int> pair_instances(const Groups& G, float cam_out[12], bool& have_cam) {
     have_cam = false;
     std::vector<int> pair(s_info_b.size(), kOldRule);
     static const bool off = [] {
@@ -372,22 +499,18 @@ std::vector<int> pair_instances(const std::unordered_map<uint64_t, std::vector<u
     }();
     if (off)
         return pair;
-    std::unordered_map<uint64_t, unsigned> in_b;
-    for (const DrawInfo& d : s_info_b)
-        if (d.persp)
-            ++in_b[d.sig];
     struct Uniq { const float* a; const float* b; };
     std::vector<Uniq> uniq;
-    for (const DrawInfo& db : s_info_b) {
-        if (!db.persp || !db.mtx || in_b[db.sig] != 1)
+    for (size_t j = 0; j < s_info_b.size(); ++j) {
+        const DrawInfo& db = s_info_b[j];
+        const uint32_t g = G.of_b[j];
+        if (!db.persp || !db.mtx || G.in_b[g] != 1 || G.in_a(g) != 1)
             continue;
-        auto it = a_by_sig.find(db.sig);
-        if (it == a_by_sig.end() || it->second.size() != 1 || !s_info_a[it->second[0]].mtx)
-            continue;
+        const DrawInfo& da = s_info_a[G.list[G.start[g]]];
         const uint64_t hb = s_b[db.idx].geom_hash;
-        if (!hb || s_a[s_info_a[it->second[0]].idx].geom_hash != hb)
+        if (!da.mtx || !hb || s_a[da.idx].geom_hash != hb)
             continue;
-        const float* ma = s_a[s_info_a[it->second[0]].idx].xf_pos;
+        const float* ma = s_a[da.idx].xf_pos;
         const float* mb = s_b[db.idx].xf_pos;
         if (rot_close(ma, mb))
             uniq.push_back({ma, mb});
@@ -430,21 +553,27 @@ std::vector<int> pair_instances(const std::unordered_map<uint64_t, std::vector<u
     std::memcpy(cam_out, cam, sizeof cam);
     have_cam = true;
     std::vector<uint8_t> used(s_info_a.size(), 0);
+    std::vector<uint32_t> first(G.start);   // members before this one are all used
     // Pass 0: instances exactly where the camera movement puts them. Pass 1: the rest (moving ones), nearest first.
     for (int pass = 0; pass < 2; ++pass)
         for (size_t j = 0; j < s_info_b.size(); ++j) {
             const DrawInfo& db = s_info_b[j];
             if (!db.persp || !db.mtx || pair[j] >= 0)
                 continue;
-            auto it = a_by_sig.find(db.sig);
-            if (it == a_by_sig.end() || (it->second.size() == 1 && in_b[db.sig] == 1))
+            const uint32_t g = G.of_b[j], end = G.start[g + 1];
+            if (G.in_a(g) == 0 || (G.in_a(g) == 1 && G.in_b[g] == 1))
                 continue;   // only one possible partner: nothing to confuse
             int best = kNoMatch;
             float best_d = pass == 0 ? tol(db.t) : 250.0f;
             const uint64_t hb = s_b[db.idx].geom_hash;
+            if (!hb)
+                continue;
             bool rigid = false;
-            for (uint32_t i : it->second) {
-                if (!hb || !s_info_a[i].mtx || s_a[s_info_a[i].idx].geom_hash != hb)
+            for (uint32_t k = G.start[g]; k < first[g] && !rigid; ++k)   // a used one still says that the mesh is rigid
+                rigid = s_a[s_info_a[G.list[k]].idx].geom_hash == hb;
+            for (uint32_t k = first[g]; k < end; ++k) {
+                const uint32_t i = G.list[k];
+                if (!s_info_a[i].mtx || s_a[s_info_a[i].idx].geom_hash != hb)
                     continue;
                 rigid = true;
                 if (used[i])
@@ -460,6 +589,8 @@ std::vector<int> pair_instances(const std::unordered_map<uint64_t, std::vector<u
             if (best >= 0) {
                 used[best] = 1;
                 pair[j] = best;
+                while (first[g] < end && used[G.list[first[g]]])
+                    ++first[g];
             } else if (pass == 1 && rigid) {
                 pair[j] = kNoMatch;   // no believable partner: drawn where B has it
             }
@@ -482,41 +613,6 @@ bool same_mesh(const GxOp& a, const GxOp& b) {
     return true;
 }
 
-// A texture the game rewrites on every picture (shadow, reflection) often lives in two buffers used in turn: every draw
-// that reads it changes signature each time. Draws left without a namesake in the other picture are compared again
-// without the texture addresses; the others keep the strict signature. NJ_FI_SIG=0 or 1: strict only.
-void relax_orphans() {
-    for (auto* v : {&s_info_a, &s_info_b})
-        for (DrawInfo& d : *v)
-            d.sig = d.full;
-    static const bool strict = [] {
-        const char* e = NJ_ENV("NJ_FI_SIG");
-        return e && (e[0] == '0' || e[0] == '1');
-    }();
-    if (strict)
-        return;
-    std::unordered_set<uint64_t> in_a, in_b;
-    in_a.reserve(s_info_a.size());
-    for (const DrawInfo& d : s_info_a)
-        if (d.persp)
-            in_a.insert(d.full);
-    bool orphan = false;
-    for (const DrawInfo& d : s_info_b)
-        orphan = orphan || (d.persp && !in_a.count(d.full));
-    if (!orphan)
-        return;
-    in_b.reserve(s_info_b.size());
-    for (const DrawInfo& d : s_info_b)
-        if (d.persp)
-            in_b.insert(d.full);
-    for (DrawInfo& d : s_info_a)
-        if (d.persp && !in_b.count(d.full))
-            d.sig = d.loose;
-    for (DrawInfo& d : s_info_b)
-        if (d.persp && !in_a.count(d.full))
-            d.sig = d.loose;
-}
-
 Verdict build_slots() {
     s_mtx.clear();
     s_vtx.clear();
@@ -525,11 +621,8 @@ Verdict build_slots() {
     Verdict v;
     if (!s_have_a || s_info_a.empty() || s_info_b.empty())
         return v;
-    relax_orphans();
-    std::unordered_map<uint64_t, std::vector<uint32_t>> a_by_sig;
-    for (uint32_t i = 0; i < (uint32_t) s_info_a.size(); ++i)
-        if (s_info_a[i].persp)
-            a_by_sig[s_info_a[i].sig].push_back(i);
+    group_draws();
+    const Groups& G = s_groups;
     std::vector<uint8_t> used(s_info_a.size(), 0);
     struct Ref {
         uint32_t op;
@@ -539,7 +632,7 @@ Verdict build_slots() {
     std::vector<Ref> refs;   // dessins apparies avec matrice : repere du mouvement de la camera pour les lumieres
     float cam[12], cam_inv[3][3];
     bool have_cam = false;
-    const std::vector<int> paired = pair_instances(a_by_sig, cam, have_cam);
+    const std::vector<int> paired = pair_instances(G, cam, have_cam);
     have_cam = have_cam && inverse3(cam, cam_inv);
     // A rigid draw without a usable partner (new on screen, state changed, crossed instance) must not stay at B while
     // the rest of the picture is halfway: that opens gaps in doors and walls for one picture. Its place in A is B seen
@@ -572,13 +665,14 @@ Verdict build_slots() {
     for (int i : paired)
         if (i >= 0)
             used[i] = 1;   // reserved: the loop below must not give them to another draw
+    std::vector<uint32_t> first(G.start);   // members of A before this one are all used
     for (size_t j = 0; j < s_info_b.size(); ++j) {
         const DrawInfo& db = s_info_b[j];
         if (!db.persp)
             continue;   // 2D (interface, menus, textes) : tel que dans B
         ++v.draws;
-        auto it = a_by_sig.find(db.sig);
-        if (it == a_by_sig.end()) {
+        const uint32_t g = G.of_b[j], end = G.start[g + 1];
+        if (G.in_a(g) == 0) {
             follow_camera(s_b[db.idx]);
             continue;
         }
@@ -587,7 +681,10 @@ Verdict build_slots() {
         int best = paired[j] >= 0 ? paired[j] : -1;
         float best_d = 0.0f;
         unsigned looked = 0;
-        for (uint32_t i : it->second) {
+        while (first[g] < end && used[G.list[first[g]]])
+            ++first[g];
+        for (uint32_t k = first[g]; k < end; ++k) {
+            const uint32_t i = G.list[k];
             if (paired[j] != kOldRule)
                 break;
             if (used[i])
@@ -848,13 +945,19 @@ void render_final(FrameRenderer* r) {
     restore_state();
     apply(1.0f);
     s_pending_final = false;
-    timed_render(r);
+    const auto t0 = Clock::now();
+    r->draw_frame(s_b);
+    const double d = std::chrono::duration<double>(Clock::now() - t0).count();
+    s_final_s = s_final_s * 0.8 + d * 0.2;
+    static const char* budget = NJ_ENV("NJ_FI_BUDGET");
+    if (budget && (*budget == '0' || *budget == '1')) s_render_s = s_render_s * 0.8 + d * 0.2;
 }
 
 }  // namespace
 
 void interp_new_frame(std::vector<GxOp>& frame, FrameRenderer* r, double parse_s) {
     const Clock::time_point now = Clock::now();
+    s_parse_beside = parse_s < 0.0;
     if (parse_s > 0.0 && parse_s < 0.2)
         s_parse_s = s_parse_s * 0.8 + parse_s * 0.2;
     if (!s_b_exact)
@@ -883,6 +986,7 @@ void interp_new_frame(std::vector<GxOp>& frame, FrameRenderer* r, double parse_s
         if (v.ok() && (!s_mtx.empty() || !s_vtx.empty() || !s_proj.empty() || !s_light.empty())) {
             snapshot_state();   // B repartira de la fin de A
             apply(0.5f);
+            s_prepare_s = s_prepare_s * 0.8 + std::chrono::duration<double>(Clock::now() - now).count() * 0.2;
             timed_render(r);
             s_pending_final = true;
             s_final_at = now + std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double>(s_period * 0.5));

@@ -194,10 +194,21 @@ void enter_handler(GuestCpu &cpu, uint32_t saved) {
 // Saut dans un gestionnaire de l'OS, comme le processeur a une exception : retour note dans
 // SRR0 / SRR1, interruptions coupees, r3 = numero, r4 = contexte, retour vers la marque du runtime.
 // Ne revient pas (vers la boucle de repartition).
-[[noreturn]] void jump_to_handler(GuestCpu &cpu, uint32_t handler, int number, uint32_t context, uint32_t srr1) {
+// c_frame : handlers of the interrupt table are plain C and need a stack frame made for them. Those of
+// the exception table (decrementer) store r1 in the context and make their own frame.
+[[noreturn]] void jump_to_handler(GuestCpu &cpu, uint32_t handler, int number, uint32_t context, uint32_t srr1,
+                                  bool c_frame) {
   cpu.srr0 = cpu.pc;
   cpu.srr1 = srr1;
   cpu.msr &= ~kMsrEE;
+  // Own stack frame, as ExternalInterruptHandler does (stwu r1,-8(r1)). The first thing a handler
+  // stores is its lr, at 4(r1). Function bounds can fall between `stw r0,4(r1)` and `stwu` of a
+  // game function: an interrupt served there replaced its return address with kReturnMark, and the
+  // game then ran the end of that function forever (black screen after Start, in OSLink).
+  if (const uint32_t sp = cpu.gpr[1]; c_frame && sp >= 0x80000008u) {
+    cpu.mmu.write32(sp - 8, sp);
+    cpu.gpr[1] = sp - 8;
+  }
   cpu.gpr[3] = (uint32_t)number;
   cpu.gpr[4] = context;
   cpu.lr = kReturnMark;
@@ -206,10 +217,10 @@ void enter_handler(GuestCpu &cpu, uint32_t saved) {
 }
 
 // Lance un gestionnaire de l'OS sur le contexte courant ; ne revient pas.
-[[noreturn]] void raise_exception(GuestCpu &cpu, uint32_t handler, int number, uint32_t context) {
+[[noreturn]] void raise_exception(GuestCpu &cpu, uint32_t handler, int number, uint32_t context, bool c_frame) {
   save_context(cpu, context);
   enter_handler(cpu, context);
-  jump_to_handler(cpu, handler, number, context, cpu.msr);
+  jump_to_handler(cpu, handler, number, context, cpu.msr, c_frame);
 }
 
 bool valid_handler(uint32_t h) { return h != 0 && h != 0xFFFFFFFFu; }
@@ -512,7 +523,7 @@ bool drain_callbacks(GuestCpu &cpu) {
     unstick_alarms(cpu);
     const uint32_t handler = cpu.mmu.read32(kExceptionTable + 4 * kExcDecrementer);
     const uint32_t current = cpu.mmu.read32(kCurrentContext);
-    if (valid_handler(handler) && current) raise_exception(cpu, handler, kExcDecrementer, current);
+    if (valid_handler(handler) && current) raise_exception(cpu, handler, kExcDecrementer, current, false);
   }
 
   // interruptions externes (PI)
@@ -535,14 +546,14 @@ bool drain_callbacks(GuestCpu &cpu) {
     const uint32_t current = cpu.mmu.read32(kCurrentContext);
     if (current) {
       hw::pi_cause &= ~bit;
-      raise_exception(cpu, handler, os_number, current);
+      raise_exception(cpu, handler, os_number, current, true);
     }
     // Pas encore de contexte de l'OS (demarrage) : gestionnaire en mode rappel, pile hote.
     cpu.msr &= ~kMsrEE;
     cpu.push_saved(cpu.msr | kMsrEE);
     cpu.inside_cb = true;
     ++cpu.cb_nesting;
-    jump_to_handler(cpu, handler, os_number, 0, cpu.msr | kMsrEE);
+    jump_to_handler(cpu, handler, os_number, 0, cpu.msr | kMsrEE, true);
   }
   return false;
 }

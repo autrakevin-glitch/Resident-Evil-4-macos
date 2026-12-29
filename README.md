@@ -75,10 +75,10 @@ cmake --build build -j 4
 
 ### Step 3: Create the Configuration File
 
-`njrecomp` needs a symbol list. This generates it from the file published in the original Nightjar repository (the names come from a debug build, so some do not match the retail disc):
+`njrecomp` needs the list of functions of the game. This reads it from your own copy of the disc, so that it matches the retail version:
 
 ```sh
-python3 ~/re4-build/nightjar-macos/tools/make_symbols.py ~/re4-build/symbols_g4be08.csv
+python3 ~/re4-build/nightjar-macos/tools/make_bounds.py ~/Documents/re4_mac/sys/main.dol ~/re4-build/functions_g4be08.csv
 ```
 
 Then create `~/re4-build/re4_usa.toml`:
@@ -89,7 +89,7 @@ project_name = "Nightjar"
 input_game_dir = "$HOME/Documents/re4_mac"
 output_dir = "$HOME/re4-build/salida"
 runtime_source_dir = "$HOME/re4-build/nightjar-macos/runtime"
-symbols_csv = "$HOME/re4-build/symbols_g4be08.csv"
+symbols_csv = "$HOME/re4-build/functions_g4be08.csv"
 TOML
 ```
 

@@ -253,9 +253,11 @@ namespace {
 // critique (analyse 17-23 ms dont 7-8 ms de decodage) alors que les autres coeurs sont a 30-45 %. Hors retard, pas de fils (mesure du 16/10 : le pool coute
 // +15 a +27 points de coeur sans gain quand le jeu tient deja 30 i/s). Les fils sont crees a la premiere demande.
 std::atomic<bool> g_decode_behind{false};
+std::atomic<uint64_t> g_parse_total_us{0};   // reading time since launch, for the rule in RenderStage
 class DecodePool {
 public:
-    static DecodePool& get() { static DecodePool pool; return pool; }
+    // never destroyed: its threads may still hold the mutex when the program exits
+    static DecodePool& get() { static DecodePool& pool = *new DecodePool; return pool; }
 
     void run(std::vector<nj::runtime::gx::GxOp*>& draws) {
         nj::runtime::gx::DecodeEpochAdvance();   // aucun lecteur du cache de decodage en cours
@@ -523,6 +525,7 @@ static bool ParseStage() {
     nj::runtime::gx::FlushDeferredPeSignals();
     const uint64_t spent = us_since(t0);
     g_st_parse_us += spent;
+    g_parse_total_us.fetch_add(spent, std::memory_order_relaxed);
     g_fl_parse_us += spent;
     g_prof_parse_us += spent;
 
@@ -674,7 +677,21 @@ static void RenderStage() {
         const double dt = std::chrono::duration<double, std::milli>(now - last).count();
         last = now;
         if (dt < 500.0) ema = ema * 0.9 + dt * 0.1;
-        g_decode_behind.store(ema > 37.0, std::memory_order_relaxed);
+        // Reading a crowded scene on one core takes 20 ms or more. The game still holds its 30 per second,
+        // so the average above stays low, but in-between pictures no longer fit. Share the reading as soon
+        // as it averages 12 ms, until it is light again (it drops once shared, hence the wide gap).
+        // NJ_DECODE_HEAVY=0: only when the game itself is late.
+        static const char *heavy_env = NJ_ENV("NJ_DECODE_HEAVY");
+        static uint64_t last_us = 0;
+        static double read_ms = 0.0;
+        static bool heavy = false;
+        const uint64_t us = g_parse_total_us.load(std::memory_order_relaxed);
+        read_ms = read_ms * 0.9 + (us - last_us) / 1000.0 * 0.1;
+        last_us = us;
+        if (read_ms > 12.0) heavy = true;
+        else if (read_ms < 6.0) heavy = false;
+        if (heavy_env && *heavy_env == '0') heavy = false;
+        g_decode_behind.store(ema > 37.0 || heavy, std::memory_order_relaxed);
     }
     report_frame_rate();
 
@@ -688,7 +705,9 @@ static void RenderStage() {
             shape_report(frame);
             nj::runtime::gx::interp_new_frame(
                 frame, g_renderer.get(),
-                std::chrono::duration<double>(r0 - t0).count());
+                s_parse_thread_on.load(std::memory_order_relaxed)
+                    ? -1.0   // read by another thread: nothing to fit in this one
+                    : std::chrono::duration<double>(r0 - t0).count());
             const auto r1 = std::chrono::steady_clock::now();
             g_st_render_us +=
                 (r1 - r0) / std::chrono::microseconds(1);

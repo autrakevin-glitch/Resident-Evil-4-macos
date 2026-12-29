@@ -135,8 +135,14 @@ bool present_due(bool new_game_frame) {
     using C = std::chrono::steady_clock;
     static C::time_point next = C::now();
     const int f = g_fps_target;
-    if (g_menu_open)
+    if (g_menu_open) {
+        // At most 60 per second: V-Sync alone does not always hold the loop, which was seen at 250.
+        const auto now = C::now();
+        if (now < next)
+            return false;
+        next = std::max(next + std::chrono::nanoseconds(1000000000LL / 60), now);
         return true;
+    }
     if (f <= 30) {
         // Presenter seulement une image neuve du jeu. Echanger les tampons a chaque tour de la
         // boucle (synchro verticale : 16,6 ms bloquees) retardait chaque GXDrawDone du jeu
@@ -2190,9 +2196,16 @@ void fps_overlay_frame(SDL_Window *window) {
             s_img0 = g_game_images;
             s_win = 0;
         }
-    } else if (dt > 0.001 && dt < 1.0) {
-        const float instant_fps = (float)(1.0 / dt);
-        s_fps = s_fps * 0.92f + instant_fps * 0.08f;
+    } else if (dt > 0 && dt < 1.0) {
+        // Pictures counted over half a second. The mean of 1/dt read too high when their spacing was uneven (10 then
+        // 23 ms gave 71 for 60 pictures per second).
+        s_win += dt;
+        ++s_img0;
+        if (s_win >= 0.5) {
+            s_fps = (float)(s_img0 / s_win);
+            s_img0 = 0;
+            s_win = 0;
+        }
     }
 
     if (!s_rate_queried && window) {

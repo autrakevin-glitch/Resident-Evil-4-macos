@@ -665,7 +665,61 @@ bool host_wait() {
   return on;
 }
 
+// Modes above 30: every new picture (in-between or final) is shown once, as soon as it is ready, and at most at the chosen
+// rate. The fixed 1/60 s grid used before ignored pictures ready between two of its steps: some were never shown,
+// others twice, and with V-Sync each repeated one held the loop for a whole refresh.
+// A picture already drawn is shown before the next one of the game is taken, and the final one is drawn first when its time
+// has come: taking the game's picture first drew over them, and in heavy scenes many were never seen. The game does
+// not wait for it (its commands are read by another thread). NJ_KEEPPIC=0: as before.
+bool g_pic_waiting = false;   // drawn, not shown yet
+bool keep_pictures() {
+  static const bool on = [] { const char *e = NJ_ENV("NJ_KEEPPIC"); return !(e && e[0] == '0'); }();
+  return on;
+}
+
+bool present_new_pictures() {
+  using C = std::chrono::steady_clock;
+  static C::time_point next = C::now(), last_shown = next, last_fresh = next;
+  bool &waiting = g_pic_waiting;
+  const bool keep = keep_pictures();
+  bool fresh = false, final_drawn = false;
+  if (!(keep && waiting)) {
+    final_drawn = keep && GXInterpTick();
+    if (!final_drawn) {
+      const uint64_t before = g_st_frames;
+      gx_pump_fifo();
+      fresh = g_st_frames != before;
+    }
+  }
+  if (final_drawn) {
+    waiting = true;
+  } else if (fresh) {
+    waiting = true;
+    last_fresh = C::now();
+  } else if (!waiting && GXInterpTick()) {   // never draw over a picture that has not been shown
+    waiting = true;
+  }
+  const auto now = C::now();
+  bool due;
+  if (waiting)
+    due = gfx::g_fps_target <= 0 || now >= next;
+  else   // no picture from the game (video, loading): keep the window alive, as before
+    due = now - last_fresh >= std::chrono::milliseconds(100) && now - last_shown >= std::chrono::microseconds(16600);
+  if (due) {
+    if (gfx::g_fps_target > 0)   // 4 ms of tolerance: a slightly late picture does not push back all the following ones
+      next = std::max(next, now - std::chrono::milliseconds(4)) + std::chrono::nanoseconds(1000000000LL / gfx::g_fps_target);
+    waiting = false;
+    last_shown = now;
+  }
+  return due;
+}
+
 bool render_gx(HostLoop &L) {
+  // NJ_PRESENTNEW=0: the fixed grid, as before.
+  static const bool present_new = [] { const char *e = NJ_ENV("NJ_PRESENTNEW"); return !(e && e[0] == '0'); }();
+  if (present_new && !g_native && gfx::g_fps_target != 30 && !gfx::g_menu_open)
+    return present_new_pictures();
+  g_pic_waiting = false;
   const uint64_t before = g_st_frames;
   if (g_native)
     gx_native_pump();
@@ -1404,6 +1458,21 @@ int main(int argc, char **argv) {
   nj::crash::quit_requested();
   std::fflush(nullptr);
   TerminateProcess(GetCurrentProcess(), 0);
+#endif
+#if defined(__APPLE__)
+  // Returning from main frees the game's memory and the mutexes while the reading and decoding threads still use them:
+  // "mutex lock failed" or a segmentation fault at nearly every exit. Same remedy as on Windows: wait up to 2 s for the
+  // game's thread, write the logs and leave without taking anything apart. Saves and settings are already on disk.
+  for (int i = 0; i < 200 && cpu.joinable() && !g_cpu_done.load(); ++i)
+    SDL_Delay(10);
+  if (const char *env = NJ_ENV("NJ_THREADS"); env && env[0] == '1' && env[1] == 0)
+    dump_guest_threads(ctx->mmu);
+  rt::interp_report(std::cout);
+  nj::perf::flush();
+  nj::crash::quit_requested();
+  std::cout.flush();
+  std::fflush(nullptr);
+  std::_Exit(0);
 #endif
   if (cpu.joinable())
     cpu.join();

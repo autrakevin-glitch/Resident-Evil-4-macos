@@ -385,6 +385,21 @@ std::vector<int> pair_instances(const std::unordered_map<uint64_t, std::vector<u
     return pair;
 }
 
+// apply() mixes vertex by vertex: with two different meshes (wall pieces of equal size) the picture shows shards. An
+// animated mesh keeps its texture coordinates from one picture to the next; another mesh does not.
+bool same_mesh(const GxOp& a, const GxOp& b) {
+    if (a.geom_hash && a.geom_hash == b.geom_hash)
+        return true;
+    const auto& va = a.verts();
+    const auto& vb = b.verts();
+    if (va.size() != vb.size())
+        return true;   // apply() never mixes those
+    for (size_t i = 0; i < va.size(); ++i)
+        if (va[i].has_tex[0] && vb[i].has_tex[0] && std::memcmp(va[i].tex[0], vb[i].tex[0], sizeof va[i].tex[0]) != 0)
+            return false;
+    return true;
+}
+
 Verdict build_slots() {
     s_mtx.clear();
     s_vtx.clear();
@@ -480,6 +495,10 @@ Verdict build_slots() {
         ++v.matched;
         GxOp& c = s_b[db.idx];
         const GxOp& a = s_a[s_info_a[best].idx];
+        if (!same_mesh(a, c)) {   // wrong partner
+            follow_camera(c);
+            continue;
+        }
         if (c.xf_gpu && a.xf_gpu) {
             if (!rot_close(c.xf_pos, a.xf_pos)) {
                 ++v.turned;

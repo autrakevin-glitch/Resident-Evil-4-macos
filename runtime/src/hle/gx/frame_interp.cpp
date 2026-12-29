@@ -33,10 +33,12 @@ using namespace nj::obf_litteraux;   // "texte"_g : chiffre dans le binaire
 #include "runtime/gx_state.h"
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <cstring>
 #include <condition_variable>
+#include <deque>
 #include <memory>
 #include <mutex>
 #include <thread>
@@ -216,6 +218,7 @@ std::vector<MtxSlot> s_mtx;
 std::vector<VtxSlot> s_vtx;
 std::vector<ProjSlot> s_proj;
 std::vector<LightSlot> s_light;
+std::deque<std::array<float, 21>> s_synth;   // A matrices (position, normal) rebuilt from the camera movement
 
 // Au-dela, c'est un changement de plan ou un objet qui apparait : pas de melange.
 // Unites du monde de RE4 : ~1 mm ; 2,5 m par image du jeu, c'est deja 270 km/h.
@@ -267,6 +270,121 @@ struct Verdict {
     bool ok() const { return draws > 0 && matched * 2 >= draws && turned * 10 <= matched * 3; }
 };
 
+// Pairing of identical meshes (posts, planks, gate halves). Matching "the first one close enough" crosses instances as
+// soon as culling changes their order, and the in-between picture then draws them halfway between two places.
+// Draws whose signature appears once in both frames tell how the camera moved; with that movement, each static
+// instance has exactly one predicted place in B. NJ_FI_MATCH=0: previous behaviour.
+// Only rigid geometry (same vertices in A and B) is paired here. Skinned or CPU-animated parts share signature and
+// matrix, and apply() mixes their vertices: any change to their draw order tears the character apart.
+constexpr int kNoMatch = -1, kOldRule = -2;
+
+// pair[j] : index in s_info_a for s_info_b[j], kNoMatch, or kOldRule (leave it to the loop below).
+// cam_out / have_cam: the camera movement from A to B, when it could be estimated.
+std::vector<int> pair_instances(const std::unordered_map<uint64_t, std::vector<uint32_t>>& a_by_sig, float cam_out[12],
+                                bool& have_cam) {
+    have_cam = false;
+    std::vector<int> pair(s_info_b.size(), kOldRule);
+    static const bool off = [] {
+        const char* e = NJ_ENV("NJ_FI_MATCH");
+        return e && e[0] == '0';
+    }();
+    if (off)
+        return pair;
+    std::unordered_map<uint64_t, unsigned> in_b;
+    for (const DrawInfo& d : s_info_b)
+        if (d.persp)
+            ++in_b[d.sig];
+    struct Uniq { const float* a; const float* b; };
+    std::vector<Uniq> uniq;
+    for (const DrawInfo& db : s_info_b) {
+        if (!db.persp || !db.mtx || in_b[db.sig] != 1)
+            continue;
+        auto it = a_by_sig.find(db.sig);
+        if (it == a_by_sig.end() || it->second.size() != 1 || !s_info_a[it->second[0]].mtx)
+            continue;
+        const uint64_t hb = s_b[db.idx].geom_hash;
+        if (!hb || s_a[s_info_a[it->second[0]].idx].geom_hash != hb)
+            continue;
+        const float* ma = s_a[s_info_a[it->second[0]].idx].xf_pos;
+        const float* mb = s_b[db.idx].xf_pos;
+        if (rot_close(ma, mb))
+            uniq.push_back({ma, mb});
+    }
+    auto tol = [](const float* t) { return 8.0f + 0.002f * std::sqrt(t[0] * t[0] + t[1] * t[1] + t[2] * t[2]); };
+    float cam[12];
+    auto residual = [](const float* m, const float* ta, const float* tb) {
+        float p[3];
+        for (int r = 0; r < 3; ++r)
+            p[r] = m[r * 4] * ta[0] + m[r * 4 + 1] * ta[1] + m[r * 4 + 2] * ta[2] + m[r * 4 + 3];
+        return dist3(p, tb);
+    };
+    // The camera movement most of those draws agree on (the others are objects that move by themselves).
+    size_t best_score = 0;
+    const size_t step = std::max<size_t>(1, uniq.size() / 40), check = std::max<size_t>(1, uniq.size() / 200);
+    for (size_t h = 0; h < uniq.size(); h += step) {
+        float inv[3][3], m[12];
+        if (!inverse3(uniq[h].a, inv))
+            continue;
+        const float* a = uniq[h].a;
+        const float* b = uniq[h].b;
+        for (int r = 0; r < 3; ++r)
+            for (int c = 0; c < 3; ++c)
+                m[r * 4 + c] = b[r * 4] * inv[0][c] + b[r * 4 + 1] * inv[1][c] + b[r * 4 + 2] * inv[2][c];
+        for (int r = 0; r < 3; ++r)
+            m[r * 4 + 3] = b[r * 4 + 3] - (m[r * 4] * a[3] + m[r * 4 + 1] * a[7] + m[r * 4 + 2] * a[11]);
+        size_t score = 0;
+        for (size_t i = 0; i < uniq.size(); i += check) {
+            const float ta[3] = {uniq[i].a[3], uniq[i].a[7], uniq[i].a[11]};
+            const float tb[3] = {uniq[i].b[3], uniq[i].b[7], uniq[i].b[11]};
+            score += residual(m, ta, tb) <= tol(tb);
+        }
+        if (score > best_score) {
+            best_score = score;
+            std::memcpy(cam, m, sizeof cam);
+        }
+    }
+    if (best_score < 3)
+        return pair;
+    std::memcpy(cam_out, cam, sizeof cam);
+    have_cam = true;
+    std::vector<uint8_t> used(s_info_a.size(), 0);
+    // Pass 0: instances exactly where the camera movement puts them. Pass 1: the rest (moving ones), nearest first.
+    for (int pass = 0; pass < 2; ++pass)
+        for (size_t j = 0; j < s_info_b.size(); ++j) {
+            const DrawInfo& db = s_info_b[j];
+            if (!db.persp || !db.mtx || pair[j] >= 0)
+                continue;
+            auto it = a_by_sig.find(db.sig);
+            if (it == a_by_sig.end() || (it->second.size() == 1 && in_b[db.sig] == 1))
+                continue;   // only one possible partner: nothing to confuse
+            int best = kNoMatch;
+            float best_d = pass == 0 ? tol(db.t) : 250.0f;
+            const uint64_t hb = s_b[db.idx].geom_hash;
+            bool rigid = false;
+            for (uint32_t i : it->second) {
+                if (!hb || !s_info_a[i].mtx || s_a[s_info_a[i].idx].geom_hash != hb)
+                    continue;
+                rigid = true;
+                if (used[i])
+                    continue;
+                const float d = residual(cam, s_info_a[i].t, db.t);
+                if (d < best_d) {   // ties: the first in draw order
+                    best = (int) i;
+                    best_d = d;
+                    if (d < 0.5f)
+                        break;
+                }
+            }
+            if (best >= 0) {
+                used[best] = 1;
+                pair[j] = best;
+            } else if (pass == 1 && rigid) {
+                pair[j] = kNoMatch;   // no believable partner: drawn where B has it
+            }
+        }
+    return pair;
+}
+
 Verdict build_slots() {
     s_mtx.clear();
     s_vtx.clear();
@@ -286,19 +404,59 @@ Verdict build_slots() {
         const float* b;
     };
     std::vector<Ref> refs;   // dessins apparies avec matrice : repere du mouvement de la camera pour les lumieres
-    for (const DrawInfo& db : s_info_b) {
+    float cam[12], cam_inv[3][3];
+    bool have_cam = false;
+    const std::vector<int> paired = pair_instances(a_by_sig, cam, have_cam);
+    have_cam = have_cam && inverse3(cam, cam_inv);
+    // A rigid draw without a usable partner (new on screen, state changed, crossed instance) must not stay at B while
+    // the rest of the picture is halfway: that opens gaps in doors and walls for one picture. Its place in A is B seen
+    // by the previous camera. NJ_FI_CAM=0: left at B.
+    static const bool cam_fill = [] {
+        const char* e = NJ_ENV("NJ_FI_CAM");
+        return !(e && e[0] == '0');
+    }();
+    s_synth.clear();
+    auto follow_camera = [&](GxOp& c) {
+        if (!cam_fill || !have_cam || !c.xf_gpu || !c.geom_hash)
+            return;
+        std::array<float, 21>& a = s_synth.emplace_back();
+        const float* b = c.xf_pos;
+        for (int r = 0; r < 3; ++r) {
+            for (int k = 0; k < 3; ++k) {
+                a[r * 4 + k] = cam_inv[r][0] * b[k] + cam_inv[r][1] * b[4 + k] + cam_inv[r][2] * b[8 + k];
+                a[12 + r * 3 + k] =
+                    cam_inv[r][0] * c.xf_nrm[k] + cam_inv[r][1] * c.xf_nrm[3 + k] + cam_inv[r][2] * c.xf_nrm[6 + k];
+            }
+            a[r * 4 + 3] = cam_inv[r][0] * (b[3] - cam[3]) + cam_inv[r][1] * (b[7] - cam[7]) + cam_inv[r][2] * (b[11] - cam[11]);
+        }
+        if (!rot_close(a.data(), b))
+            return;
+        MtxSlot s{&c, a.data(), a.data() + 12, {}, {}};
+        std::memcpy(s.orig_pos, c.xf_pos, sizeof s.orig_pos);
+        std::memcpy(s.orig_nrm, c.xf_nrm, sizeof s.orig_nrm);
+        s_mtx.push_back(s);
+    };
+    for (int i : paired)
+        if (i >= 0)
+            used[i] = 1;   // reserved: the loop below must not give them to another draw
+    for (size_t j = 0; j < s_info_b.size(); ++j) {
+        const DrawInfo& db = s_info_b[j];
         if (!db.persp)
             continue;   // 2D (interface, menus, textes) : tel que dans B
         ++v.draws;
         auto it = a_by_sig.find(db.sig);
-        if (it == a_by_sig.end())
+        if (it == a_by_sig.end()) {
+            follow_camera(s_b[db.idx]);
             continue;
+        }
         const float reach = db.mtx ? std::sqrt(db.t[0] * db.t[0] + db.t[1] * db.t[1] + db.t[2] * db.t[2]) : 0.0f;
         const float limit = 0.25f * reach + 400.0f;
-        int best = -1;
+        int best = paired[j] >= 0 ? paired[j] : -1;
         float best_d = 0.0f;
         unsigned looked = 0;
         for (uint32_t i : it->second) {
+            if (paired[j] != kOldRule)
+                break;
             if (used[i])
                 continue;
             const DrawInfo& da = s_info_a[i];
@@ -314,8 +472,10 @@ Verdict build_slots() {
             if (looked >= 8)
                 break;
         }
-        if (best < 0)
+        if (best < 0) {
+            follow_camera(s_b[db.idx]);
             continue;
+        }
         used[best] = 1;
         ++v.matched;
         GxOp& c = s_b[db.idx];
@@ -323,6 +483,7 @@ Verdict build_slots() {
         if (c.xf_gpu && a.xf_gpu) {
             if (!rot_close(c.xf_pos, a.xf_pos)) {
                 ++v.turned;
+                follow_camera(c);
                 continue;
             }
             refs.push_back({db.idx, a.xf_pos, c.xf_pos});

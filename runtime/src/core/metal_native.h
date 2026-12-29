@@ -1,5 +1,5 @@
 // Native Metal output (macOS, in development): the window's CAMetalLayer, driven directly instead of through OpenGL or
-// ANGLE. Chosen only by NJ_GRAPHICS=metal-native; if anything is missing the game starts with OpenGL.
+// ANGLE. Chosen in the settings (graphics_api = "metal-native") or by NJ_GRAPHICS, which wins; if anything is missing the game starts with OpenGL.
 // So far it clears, shows the menus and presents in step with the display; the game's picture comes with the renderer
 // (docs/METAL_NATIVE.md). One thread (the host loop) calls everything here.
 #pragma once
@@ -16,7 +16,7 @@ struct ImDrawData;
 namespace nj::runtime::metal_native {
 
 #if defined(__APPLE__) && !defined(NJ_MOBILE)
-bool wanted();                    // NJ_GRAPHICS=metal-native
+bool wanted();                    // graphics_api setting, or NJ_GRAPHICS
 bool active();                    // open() succeeded: no OpenGL context exists, no gl* function may be called
 bool open(SDL_Window *window);    // window made with SDL_WINDOW_METAL; false (reason logged): fall back
 void close();

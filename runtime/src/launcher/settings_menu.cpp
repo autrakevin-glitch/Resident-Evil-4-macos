@@ -251,7 +251,7 @@ void save_config(SDL_Window *window) {
         {"fullscreen", fs ? "true" : "false"},
         {"vsync", g_vsync ? "true" : "false"},
 #if defined(__APPLE__) && !defined(NJ_MOBILE)
-        {"graphics_api", cfg.backend == Backend::Metal ? "\"metal\"" : "\"opengl\""},
+        {"graphics_api", std::string("\"") + backend_name(cfg.backend) + "\""},
 #endif
         {"internal_resolution", ir},
         {"framerate", g_fps_target == 0 ? std::string("\"uncapped\"") : std::to_string(g_fps_target)},
@@ -1190,15 +1190,23 @@ void menu_frame(SDL_Window *window) {
                     c.options.back().warn = "Native engine: the in-between pictures (60) are not available yet, the game stays at 30.";
             }
 #if defined(__APPLE__) && !defined(NJ_MOBILE)
-            if (gl_backend_metal_available()) {   // choisi ici, applique au prochain lancement (le contexte graphique est cree au demarrage)
-                static const char *const api_names[] = {"OpenGL", "Metal"};
+            {   // chosen here, applied at the next launch (the window is made for one of them)
+                static const char *const api_names[] = {"OpenGL", N_("Metal (native)"), "Metal (ANGLE)"};
+                static const int api_values[] = {(int)Backend::OpenGL, (int)Backend::MetalNative, (int)Backend::Metal};
                 static int m_api = 0;
-                m_api = Config::get().backend == Backend::Metal ? 1 : 0;
-                choice(c, "Graphics API", m_api, api_names, nullptr, 2,
-                       "How the picture is drawn. Metal is usually faster on Apple Silicon; OpenGL is the most tested. Takes effect on the next launch.");
-                c.options.back().on_change = [](int v) { Config::get().backend = v ? Backend::Metal : Backend::OpenGL; };
-                c.options.back().warn = "Restart the game to apply this change.";
-                c.options.back().warn_when = [](int v) { return (v != 0) != nj::angle::on; };
+                const bool have_angle = gl_backend_metal_available();
+                m_api = (int)Config::get().backend;
+                if (m_api == (int)Backend::Metal && !have_angle) m_api = (int)Backend::OpenGL;   // what the game really does
+                choice(c, "Graphics API", m_api, api_names, api_values, have_angle ? 3 : 2,
+                       have_angle ? "OpenGL: the most tested. Metal (native): usually the fastest, still being tested. Metal (ANGLE): OpenGL translated to Metal. Used from the next launch."
+                                  : "OpenGL: the most tested. Metal (native): usually the fastest, still being tested. Used from the next launch.");
+                c.options.back().on_change = [](int v) { Config::get().backend = (Backend)v; };
+                static const auto in_use = [] { return metal_native::active() ? Backend::MetalNative : nj::angle::on ? Backend::Metal : Backend::OpenGL; };
+                const bool tried = metal_native::wanted() ? m_api == (int)Backend::MetalNative : gl_backend_want_metal() && m_api == (int)Backend::Metal;
+                c.options.back().warn = NJ_ENV("NJ_GRAPHICS") ? "Started with a fixed choice (NJ_GRAPHICS), which wins this time."
+                                        : tried ? "It could not start on this computer: the game is using OpenGL."
+                                                : "Restart the game to apply this change.";
+                c.options.back().warn_when = [](int v) { return (Backend)v != in_use(); };
             }
 #endif
             {

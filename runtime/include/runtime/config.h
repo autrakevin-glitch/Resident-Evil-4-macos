@@ -9,7 +9,10 @@ namespace nj::runtime {
 // Le moteur ne fait tourner que la GameCube ; l'enumeration reste pour les quelques branches du
 // code qui distinguent encore l'adressage Wii.
 enum class Platform { GameCube, Wii };
-enum class Backend { OpenGL, Metal };   // Metal : macOS, a travers ANGLE (core/gl_backend.h)
+// Metal: macOS, through ANGLE (core/gl_backend.h). MetalNative: macOS, without OpenGL (core/metal_native.h).
+enum class Backend { OpenGL, Metal, MetalNative };
+const char *backend_name(Backend b);                  // as in config.toml and NJ_GRAPHICS
+Backend backend_from_name(const std::string &name);   // unknown: OpenGL
 
 // Particularites d'un jeu (toutes a zero pour RE4 : valeurs par defaut du runtime).
 struct TitleProfile {

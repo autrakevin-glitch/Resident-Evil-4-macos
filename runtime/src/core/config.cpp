@@ -46,6 +46,15 @@ static std::string trim_left(const std::string &s) {
   return i == std::string::npos ? std::string() : s.substr(i);
 }
 
+const char *backend_name(Backend b) {
+  return b == Backend::Metal ? "metal" : b == Backend::MetalNative ? "metal-native" : "opengl";
+}
+Backend backend_from_name(const std::string &name) {
+  for (Backend b : {Backend::Metal, Backend::MetalNative})
+    if (name == backend_name(b)) return b;
+  return Backend::OpenGL;
+}
+
 static void migrate_settings(const std::string &path) {
   namespace g = gfx;
   std::vector<std::string> lines;
@@ -135,7 +144,7 @@ void Config::load(const std::string &path) {
   auto gr = t["graphics"];
 
   if (auto v = gr["vsync"].value<bool>()) vsync_on = *v;
-  if (auto v = gr["graphics_api"].value<std::string>()) backend = *v == "metal" ? Backend::Metal : Backend::OpenGL;
+  if (auto v = gr["graphics_api"].value<std::string>()) backend = backend_from_name(*v);
   if (auto v = gr["window_width"].value<int64_t>()) window_width = (int)*v;
   if (auto v = gr["window_height"].value<int64_t>()) window_height = (int)*v;
   if (auto v = gr["fullscreen"].value<bool>()) fullscreen = *v;

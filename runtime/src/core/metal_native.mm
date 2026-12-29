@@ -3,6 +3,7 @@
 #include "gl_backend.h"
 #include "metal_internal.h"
 
+#include "runtime/config.h"
 #include "runtime/env.h"
 #include "runtime/gx/frame_renderer.h"
 #include "runtime/log.h"
@@ -248,7 +249,8 @@ void write_bmp(const std::string &path, const uint8_t *bgra, int w, int h, int p
 bool wanted() {
   static const bool v = [] {
     const char *e = NJ_ENV("NJ_GRAPHICS");
-    return e && std::strcmp(e, "metal-native") == 0;
+    if (e) return std::strcmp(e, "metal-native") == 0;
+    return Config::get().backend == Backend::MetalNative;
   }();
   return v;
 }
@@ -274,10 +276,12 @@ bool open_offscreen() {
 
 bool open(SDL_Window *window) {
   @autoreleasepool {
+#ifdef NJ_DEVTOOLS
     if (NJ_ENV("NJ_METAL_FAIL")) {   // test of the fallback
       NJ_ERR << "[METAL-N] refused by NJ_METAL_FAIL" << std::endl;
       return false;
     }
+#endif
     id<MTLDevice> device = MTLCreateSystemDefaultDevice();
     if (!device || ![device supportsFamily:MTLGPUFamilyMetal3]) {
       NJ_ERR << "[METAL-N] no Metal 3 device" << std::endl;

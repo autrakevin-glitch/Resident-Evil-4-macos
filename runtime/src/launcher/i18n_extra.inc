@@ -100,4 +100,14 @@ static const Extra kExtra[] = {
     {"Swap the keys", "Intercambiar las teclas"},
     {"Use it for both", "Usarla para las dos"},
     {"Cancel", "Cancelar"},
+    // Display > Graphics API
+    {"Graphics API", "Motor gráfico"},
+    {"Metal (native)", "Metal (nativo)"},
+    {"OpenGL: the most tested. Metal (native): usually the fastest, still being tested. Metal (ANGLE): OpenGL translated to Metal. Used from the next launch.",
+     "OpenGL: el más probado. Metal (nativo): suele ser el más rápido, sigue en pruebas. Metal (ANGLE): OpenGL traducido a Metal. Se usa al volver a abrir el juego."},
+    {"OpenGL: the most tested. Metal (native): usually the fastest, still being tested. Used from the next launch.",
+     "OpenGL: el más probado. Metal (nativo): suele ser el más rápido, sigue en pruebas. Se usa al volver a abrir el juego."},
+    {"Restart the game to apply this change.", "Cierra y vuelve a abrir el juego para aplicar el cambio."},
+    {"It could not start on this computer: the game is using OpenGL.", "No pudo arrancar en este ordenador: el juego usa OpenGL."},
+    {"Started with a fixed choice (NJ_GRAPHICS), which wins this time.", "Abierto con un motor fijo (NJ_GRAPHICS), que manda esta vez."},
 };

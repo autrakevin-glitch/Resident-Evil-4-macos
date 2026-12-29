@@ -1,8 +1,8 @@
 # Native Metal renderer: design
 
-Status: in development. Selected only with `NJ_GRAPHICS=metal-native`. Today it opens the window, clears it, shows the
-menus and presents in step with the display; the game's picture is not drawn yet. OpenGL stays the default, Metal
-through ANGLE stays as it is, and both remain until this renderer gives the same picture and measures better.
+Status: playable, still being tested. Chosen in F10 > Display > Graphics API (`graphics_api = "metal-native"`) or with
+`NJ_GRAPHICS=metal-native`, which wins over the setting. OpenGL stays the default and is used if this one cannot start;
+Metal through ANGLE stays as it is.
 
 Base: Metal 3 (every Apple silicon Mac). Metal 4 (macOS 26 or later) is optional, checked at run time.
 
@@ -140,13 +140,13 @@ reported. ANGLE is far because it has no texture LOD bias: with `NJ_METAL_NOBIAS
    not been tried. HD textures still to check.
 6. **Pipelines on disk** and measures against OpenGL and ANGLE: done. Joined passes: to do.
 7. **Metal 4**, if stage 6 shows something to gain.
-8. Entry in the settings menu, once it is equal and faster.
+8. Entry in the settings menu. Done; it is not the default.
 
 ## Trying it
 
     NJ_GRAPHICS=metal-native ./Nightjar
 
-Test switches: `NJ_METAL_FAIL=1` (forces the return to OpenGL), `NJ_TEST_MENU=<seconds>` (opens the F10 menu alone),
+Test switches: `NJ_METAL_FAIL=1` (NJ_DEVTOOLS builds; forces the return to OpenGL), `NJ_TEST_MENU=<seconds>` (opens the F10 menu alone),
 `NJ_WINDOW_SHOT` / `NJ_WINDOW_SHOT_EVERY`, and `MTL_DEBUG_LAYER=1` (Apple's API checks). Every 5 seconds the log has a
 `[METAL-N]` line: pictures shown on time, late ones, gap between pictures, GPU time and errors; `not_shown` grows while the
 window is behind others (`covered=1`), which is normal. `[METAL-R]` is the game's picture: draws, batches, CPU and GPU time,

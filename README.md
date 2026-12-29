@@ -115,13 +115,13 @@ When the Nightjar window opens, click **Select Disc 1** and pick your `.iso`, `.
 
 ### Step 6 (optional): Enable Metal
 
-Metal needs two ANGLE libraries. This downloads them from an official Electron release (about 120 MB), checks them and copies them next to the game:
+Open the game, press **F10**, go to **Display > Graphics API**, choose **Metal (native)** and restart the game. It needs nothing else and is still being tested. If Metal cannot start, the game goes back to OpenGL.
+
+**Metal (ANGLE)** is the older way and appears in the same list only if its two libraries are present. This downloads them from an official Electron release (about 120 MB), checks them and copies them next to the game:
 
 ```sh
 bash ~/re4-build/nightjar-macos/tools/get_angle.sh ~/re4-build/salida/build
 ```
-
-Then open the game, press **F10**, go to **Display > Graphics API**, choose **Metal** and restart the game. If Metal cannot start, the game goes back to OpenGL.
 
 The first time an effect appears with Metal there can be a short freeze. The game remembers it and prepares it at the next launch. Keep V-Sync on in Metal to avoid tearing.
 

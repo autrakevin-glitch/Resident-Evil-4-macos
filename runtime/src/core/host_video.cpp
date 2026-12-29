@@ -95,7 +95,7 @@ void open_audio(HostVideo &hv) {
     SDL_PauseAudioDevice(hv.audio, 0);
 }
 
-// NJ_GRAPHICS=metal-native : fenetre et couche Metal, sans contexte OpenGL. Faux : rien n'est ouvert.
+// Metal natif (reglage graphics_api, ou NJ_GRAPHICS=metal-native) : fenetre et couche Metal, sans contexte OpenGL. Faux : rien n'est ouvert.
 bool open_metal_native(HostVideo &hv, int w, int h, uint32_t flags) {
   if (!metal_native::wanted())
     return false;

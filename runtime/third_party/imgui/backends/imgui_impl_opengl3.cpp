@@ -308,12 +308,13 @@ struct ImGui_ImplOpenGL3_VtxAttribState
 
 // Not static to allow third-party code to use that if they want to (but undocumented)
 bool ImGui_ImplOpenGL3_InitLoader();
+void *(*nj_imgui_gl_proc)(const char *) = nullptr;   // Nightjar : fonctions GL venant d'ANGLE (Metal)
 bool ImGui_ImplOpenGL3_InitLoader()
 {
     // Lazily initialize our loader if not already done
     // (to facilitate handling multiple DLL boundaries and multiple context shutdowns we call this from all main entry points)
 #ifdef IMGUI_IMPL_OPENGL_LOADER_IMGL3W
-    if (glGetIntegerv == nullptr && imgl3wInit() != 0)
+    if (glGetIntegerv == nullptr && (nj_imgui_gl_proc ? imgl3wInit2((GL3WGetProcAddressProc)nj_imgui_gl_proc) : imgl3wInit()) != 0)
     {
         fprintf(stderr, "Failed to initialize OpenGL loader!\n");
         return false;
@@ -325,7 +326,7 @@ bool ImGui_ImplOpenGL3_InitLoader()
 static void ImGui_ImplOpenGL3_ShutdownLoader()
 {
 #ifdef IMGUI_IMPL_OPENGL_LOADER_IMGL3W
-    imgl3wShutdown();
+    if (!nj_imgui_gl_proc) imgl3wShutdown();
 #endif
 }
 

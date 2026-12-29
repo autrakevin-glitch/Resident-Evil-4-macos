@@ -2,6 +2,7 @@
 // de texture) et fragments (etages du TEV, textures indirectes, brouillard, test alpha). Ecrit
 // d'apres la description du materiel (registres XF des canaux et des lumieres, BP du TEV) ; les
 // noms d'uniformes et les emplacements d'attributs sont ceux que renderer_gl.cpp lie.
+#include "common/gl.h"
 #include "common/platform.h"
 #include "runtime/env.h"
 #include "runtime/gfx_settings.h"
@@ -40,6 +41,12 @@ static const char *glsl_header() {
            "precision highp int;\n"
            "precision highp sampler2D;\n"_g;
 #else
+    if (nj::angle::on) {   // ordinateur, Metal a travers ANGLE
+        static const std::string es = std::string("#version 300 es\n") +
+            (nj::angle::clip ? std::string("#extension ") + nj::angle::clip + " : require\n" : std::string()) +
+            "precision highp float;\nprecision highp int;\nprecision highp sampler2D;\n";
+        return es.c_str();
+    }
     return "#version 330 core\n"_g;
 #endif
 }
@@ -279,7 +286,7 @@ std::string vertex_shader(const GxRegs &st) {
           "    vec3 nrm = uNrmMtx * aNrm;\n"
           "    gl_Position = mvp * vec4(p, 1.0);\n"_g;
 #ifndef NJ_GLES
-    if (NJ_ENV("NJ_GLESCLIP"_g) != nullptr) {   // diagnostic : meme bornage que GL ES
+    if (NJ_ENV("NJ_GLESCLIP"_g) != nullptr || (nj::angle::on && (!nj::angle::clip || !nj::angle::clamp))) {   // diagnostic : meme bornage que GL ES
         vs << "    if (mvp[2][3] == 0.0) gl_Position.z = clamp(gl_Position.z, -gl_Position.w, gl_Position.w);\n"_g;
     } else
     // Le GX decoupe contre near et far ; sans decoupe, une camera qui frole un modele ramenait tout

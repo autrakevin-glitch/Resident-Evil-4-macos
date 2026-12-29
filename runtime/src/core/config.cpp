@@ -135,6 +135,7 @@ void Config::load(const std::string &path) {
   auto gr = t["graphics"];
 
   if (auto v = gr["vsync"].value<bool>()) vsync_on = *v;
+  if (auto v = gr["graphics_api"].value<std::string>()) backend = *v == "metal" ? Backend::Metal : Backend::OpenGL;
   if (auto v = gr["window_width"].value<int64_t>()) window_width = (int)*v;
   if (auto v = gr["window_height"].value<int64_t>()) window_height = (int)*v;
   if (auto v = gr["fullscreen"].value<bool>()) fullscreen = *v;

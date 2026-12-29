@@ -1,5 +1,6 @@
 // Fenetre, contexte GL, EFB et audio de l'hote (host_video.h).
 #include "host_video.h"
+#include "gl_backend.h"
 
 #include "runtime/config.h"
 #include "runtime/env.h"
@@ -21,7 +22,7 @@ namespace {
 // Contexte demande : GL 3.2 core sur ordinateur ; GL ES 3.0 sur telephone, qui couvre tout ce que
 // le rendu utilise (VAO, indices 32 bits, textures non puissance de deux) depuis Android 4.3.
 // Tampon par defaut RGBA8, profondeur 24, gabarit 8, double tampon.
-void request_gl_attributes() {
+void request_gl_attributes(bool es = false) {
   struct Attr {
     SDL_GLattr attr;
     int value;
@@ -40,6 +41,10 @@ void request_gl_attributes() {
   };
   for (const Attr &a : kAttrs)
     SDL_GL_SetAttribute(a.attr, a.value);
+  if (es) {   // ordinateur : Metal a travers ANGLE
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 0);
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_ES);
+  }
 #if defined(NJ_DEVTOOLS) && defined(NJ_GLES)
   SDL_GL_SetAttribute(SDL_GL_CONTEXT_FLAGS, SDL_GL_CONTEXT_DEBUG_FLAG);   // KHR_debug : messages d'erreur du pilote (renderer_gl.cpp), build de dev seulement
 #endif
@@ -62,6 +67,12 @@ void log_display() {
 void allocate_efb_storage(const HostVideo &hv) {
   glBindTexture(GL_TEXTURE_2D, hv.efb_color);
   glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, gfx::efb_w(), gfx::efb_h(), 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+  if (nj::angle::on) {
+    glBindTexture(GL_TEXTURE_2D, hv.efb_depth);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH_COMPONENT24, gfx::efb_w(), gfx::efb_h(), 0, GL_DEPTH_COMPONENT, GL_UNSIGNED_INT, nullptr);
+    nj_tex_filter(GL_NEAREST);
+    return;
+  }
   glBindRenderbuffer(GL_RENDERBUFFER, hv.efb_depth);
   glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH_COMPONENT24, gfx::efb_w(), gfx::efb_h());
 }
@@ -87,7 +98,11 @@ bool host_video_open(HostVideo &hv) {
     NJ_ERR << "SDL_Init : " << SDL_GetError() << "\n";
     return false;
   }
-  request_gl_attributes();
+  bool metal = false;
+#ifndef NJ_GLES
+  metal = gl_backend_want_metal() && gl_backend_prepare_metal();
+#endif
+  request_gl_attributes(metal);
   log_display();
 
   const Config &cfg = Config::get();
@@ -97,22 +112,42 @@ bool host_video_open(HostVideo &hv) {
 #ifdef NJ_MOBILE
   flags |= SDL_WINDOW_FULLSCREEN;   // plein ecran immersif, la taille demandee est ignoree
 #endif
-  hv.window = SDL_CreateWindow("Nightjar", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, cfg.window_width,
-                               cfg.window_height, flags);
-  if (!hv.window) {
-    NJ_ERR << "SDL_CreateWindow : " << SDL_GetError() << "\n";
+  // Metal refuse (bibliotheque, pilote) : on recommence avec OpenGL, le jeu demarre toujours.
+  for (;;) {
+    std::string why;
+    hv.window = SDL_CreateWindow("Nightjar", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, cfg.window_width,
+                                 cfg.window_height, flags);
+    if (!hv.window) {
+      why = std::string("SDL_CreateWindow : ") + SDL_GetError();
+    } else if (hv.gl = SDL_GL_CreateContext(hv.window); !hv.gl) {
+      why = std::string("SDL_GL_CreateContext : ") + SDL_GetError();
+#ifdef NJ_GLES
+    } else if (!gladLoadGLLoader((GLADloadproc)SDL_GL_GetProcAddress)) {
+#else
+    } else if (!gl_backend_load(metal)) {
+#endif
+      why = "glad : fonctions GL introuvables";
+    } else {
+      break;
+    }
+    NJ_ERR << why << "\n";
+#ifndef NJ_GLES
+    if (metal) {
+      NJ_ERR << "[GL] Metal impossible, retour a OpenGL" << std::endl;
+      if (hv.gl) SDL_GL_DeleteContext(hv.gl);
+      if (hv.window) SDL_DestroyWindow(hv.window);
+      hv.gl = nullptr;
+      hv.window = nullptr;
+      metal = false;
+      gl_backend_forget_metal();
+      SDL_GL_ResetAttributes();
+      request_gl_attributes();
+      continue;
+    }
+#endif
     return false;
   }
   gx_bind_window(hv.window);
-  hv.gl = SDL_GL_CreateContext(hv.window);
-  if (!hv.gl) {
-    NJ_ERR << "SDL_GL_CreateContext : " << SDL_GetError() << "\n";
-    return false;
-  }
-  if (!gladLoadGLLoader((GLADloadproc)SDL_GL_GetProcAddress)) {
-    NJ_ERR << "glad : fonctions GL introuvables\n";
-    return false;
-  }
   NJ_LOG << "[GL] " << (const char *)glGetString(GL_RENDERER) << " | " << (const char *)glGetString(GL_VERSION)
            << std::endl;
   // NJ_NOVSYNC=1 : la boucle hote ne suit plus le rafraichissement de l'ecran.
@@ -133,13 +168,15 @@ bool host_video_open(HostVideo &hv) {
   // EFB : texture couleur (filtree lineairement a la presentation) + profondeur.
   glGenFramebuffers(1, &hv.efb_fbo);
   glGenTextures(1, &hv.efb_color);
-  glGenRenderbuffers(1, &hv.efb_depth);
+  if (nj::angle::on) nj::angle::efb_depth_tex = hv.efb_depth = nj_new_tex();
+  else glGenRenderbuffers(1, &hv.efb_depth);
   allocate_efb_storage(hv);
   glBindTexture(GL_TEXTURE_2D, hv.efb_color);
   linear_filtering();
   glBindFramebuffer(GL_FRAMEBUFFER, hv.efb_fbo);
   glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, hv.efb_color, 0);
-  glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, hv.efb_depth);
+  if (nj::angle::on) glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D, hv.efb_depth, 0);
+  else glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, hv.efb_depth);
   const GLenum status = glCheckFramebufferStatus(GL_FRAMEBUFFER);
   NJ_LOG << "[GL] EFB : " << (status == GL_FRAMEBUFFER_COMPLETE ? "complet" : "INCOMPLET") << std::endl;
   nj_fbo(GL_FRAMEBUFFER, 0);

@@ -29,6 +29,7 @@
 #include "common/gl.h"
 #include "common/platform.h"
 #include "host_video.h"
+#include "gl_backend.h"
 #include "input/input_manager.h"
 #include "input/mouse_events.h"
 #include "input/re4_context.h"
@@ -1026,7 +1027,10 @@ void nudge_guest(rt::GuestCpu &ctx) {
     rt::hw::poll_now.store(true, std::memory_order_relaxed);
 }
 
+double g_loop_render_ms = 0;   // temps de rendu depuis la derniere image montree (NJ_TIRONES)
+
 void present_frame(HostLoop &L) {
+  const auto p0 = std::chrono::steady_clock::now();
   int draw_w{}, draw_h{};
   SDL_GL_GetDrawableSize(L.hv.window, &draw_w, &draw_h);
   present_image(L, draw_w, draw_h);
@@ -1074,7 +1078,12 @@ void present_frame(HostLoop &L) {
 #endif
   const auto s0 = std::chrono::steady_clock::now();
   nj_before_swap();
+#ifdef NJ_GLES
   SDL_GL_SwapWindow(L.hv.window);
+#else
+  rt::gl_backend_swap(L.hv.window, std::chrono::duration<double, std::milli>(s0 - p0).count(), g_loop_render_ms);
+  g_loop_render_ms = 0;
+#endif
   g_fl_swap_us +=
       (uint64_t)std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - s0).count();
   ++g_fl_swaps;
@@ -1098,7 +1107,9 @@ void run_windowed(HostLoop &L) {
     bind_efb(L);
     poll_framelog_key();
     capture_movie_xfb(L);
+    const auto r0 = std::chrono::steady_clock::now();
     const bool due = render_gx(L);
+    g_loop_render_ms += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - r0).count();
     report_stats(L);
     if (due)
       present_frame(L);

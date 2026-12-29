@@ -13,12 +13,12 @@ Tested on an M1 MacBook Pro (8 GB) from a clean clone:
 - The game boots at 30 fps (its original frame rate) after selecting Disc 1.
 - Keyboard input works. Mouse aiming works for guns and the knife (USA retail disc).
 - Known issues: frame drops in crowded areas; keyboard/mouse button icons are not available yet.
-- Graphics: OpenGL 4.1, running over Metal on macOS.
+- Graphics: OpenGL 4.1 (default) or Metal. The Metal option goes through [ANGLE](https://chromium.googlesource.com/angle/angle) and needs step 6.
 
 <!-- NJ_PROGRESS -->
 ## Progress
 
-`████████████░░░░░░░░` **8 of 13 goals (62%)**
+`██████████████░░░░░░` **9 of 13 goals (69%)**
 
 This counts goals, not the effort each one takes.
 
@@ -31,11 +31,11 @@ This counts goals, not the effort each one takes.
 - [x] On-screen aim cursor
 - [x] Repository without game files
 - [x] Symbol list generator and step-by-step build guide
+- [x] Choice between OpenGL and Metal (Metal goes through ANGLE, it is not a native renderer)
 
 ### To do
 - [ ] Keyboard/mouse button icons
 - [ ] Fix frame drops in crowded areas
-- [ ] Native Metal renderer
 - [ ] Test the guide on a brand-new Mac
 - [ ] Test a full playthrough
 
@@ -111,6 +111,18 @@ HOME="$HOME/re4-build/perfil" ~/re4-build/salida/build/Nightjar
 ```
 
 When the Nightjar window opens, click **Select Disc 1** and pick your `.iso`, `.gcm`, or `.rvz` image of Disc 1. The game will boot right after.
+
+### Step 6 (optional): Enable Metal
+
+Metal needs two ANGLE libraries. This downloads them from an official Electron release (about 120 MB), checks them and copies them next to the game:
+
+```sh
+bash ~/re4-build/nightjar-macos/tools/get_angle.sh ~/re4-build/salida/build
+```
+
+Then open the game, press **F10**, go to **Display > Graphics API**, choose **Metal** and restart the game. If Metal cannot start, the game goes back to OpenGL.
+
+The first time an effect appears with Metal there can be a short freeze. The game remembers it and prepares it at the next launch. Keep V-Sync on in Metal to avoid tearing.
 
 ## Notes
 

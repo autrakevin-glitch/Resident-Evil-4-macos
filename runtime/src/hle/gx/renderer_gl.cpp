@@ -25,6 +25,7 @@
 #include <vector>
 #include "runtime/obf.h"
 #include "common/platform.h"
+#include "../../launcher/host.h"
 #include <filesystem>
 #include <fstream>
 
@@ -213,7 +214,27 @@ std::string rprof_journal_fields(double) {
 // Generation de la banque de matrices XF (0x000-0x0FF) : la banque vue par les generateurs de
 // coordonnees (uTMBank) n'est reconstruite et renvoyee que quand elle change.
 static uint64_t s_xf_bank_gen = 1;
+// Petites differences entre OpenGL et le contexte ES 3.0 d'ANGLE (Metal), hors des grandes fonctions pour ne pas
+// perdre leur profil PGO.
+#ifndef NJ_GLES
+static void desktop_lod_bias(GLenum name, float bias) {
+  if (!nj::angle::on) glTexParameterf(GL_TEXTURE_2D, name, bias);   // ES n'a pas ce reglage
+}
+static void desktop_swizzle(const GLint *sw) {
+  if (!nj::angle::on) { glTexParameteriv(GL_TEXTURE_2D, GL_TEXTURE_SWIZZLE_RGBA, sw); return; }
+  for (int i = 0; i < 4; ++i) glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_SWIZZLE_R + i, sw[i]);
+}
+#endif
+static void clip_distances_off() {
+#ifndef NJ_GLES
+  if (nj::angle::on && !nj::angle::clip) return;
+  nj_cap(GL_CLIP_DISTANCE0, false);
+  nj_cap(GL_CLIP_DISTANCE1, false);
+#endif
+}
 #if !defined(NJ_GLES)
+static void angle_peek_issue(int rank, const std::vector<std::pair<int, int>> &pts);   // Metal, plus bas
+static void angle_peek_collect();
 // Lectures de profondeur asynchrones (voir le traitement de BP 0x45) : un tampon GPU par lot de
 // points, une barriere, et la reprise quand le GPU l'a passee.
 struct PeekRead {
@@ -233,6 +254,7 @@ static GLuint s_peek_fbo = 0;
 // texture de profondeur (glCopyTexSubImage2D, en file comme un dessin), puis relus seulement quand
 // la barriere posee derriere est passee : le GPU a fini, la lecture ne l'attend plus.
 static void peek_async_issue(int rank, const std::vector<std::pair<int, int>> &pts) {
+  if (nj::angle::on) { angle_peek_issue(rank, pts); return; }
   PeekRead r;
   if (!s_peek_free.empty()) {
     r = std::move(s_peek_free.back());
@@ -278,6 +300,7 @@ static void peek_async_issue(int rank, const std::vector<std::pair<int, int>> &p
 }
 // Reprend les lectures dont la barriere est passee (dans l'ordre).
 static void peek_async_collect(bool wait) {
+  if (nj::angle::on) { angle_peek_collect(); return; }
   while (!s_peek_pending.empty()) {
     PeekRead &r = s_peek_pending.front();
     const GLenum st = glClientWaitSync(r.fence, 0, wait ? 1000000000ull : 0);
@@ -1701,7 +1724,13 @@ static void GL_APIENTRY gl_debug_cb(GLenum, GLenum type, GLuint id, GLenum, GLsi
 }
 #endif
 static uint32_t s_gl_frames = 0, s_warm_until = 1500, s_room_seen = 0;   // voir shader_warmup()
+#ifndef NJ_GLES
+static void precomp_tick();
+#endif
 static void DiagFrame() {
+#ifndef NJ_GLES
+  precomp_tick();
+#endif
   static uint32_t frame = 0, last_emit = 0;
   ++frame;
   s_gl_frames = frame;
@@ -1924,8 +1953,9 @@ static void ApplyViewport() {
   // too): screen-space passes placed outside [near, far] must still draw.
   // NJ_GLESCLIP : comportement de GL ES (essai de diagnostic) : ni depth clamp ni distances de decoupe,
   // le GPU decoupe near / far lui-meme ; les passes orthographiques sont bornees dans le vertex shader.
-  static const bool s_gles_clip = NJ_ENV("NJ_GLESCLIP") != nullptr;
-  nj_cap(GL_DEPTH_CLAMP, !s_gles_clip);
+  static const bool s_gles_clip =
+      NJ_ENV("NJ_GLESCLIP") != nullptr || (nj::angle::on && (!nj::angle::clip || !nj::angle::clamp));
+  nj_cap(GL_DEPTH_CLAMP, !s_gles_clip);   // meme valeur que GL_DEPTH_CLAMP_EXT (ES)
   // Decoupe near / far des dessins en perspective (distances ecrites par le vertex shader,
   // tev_shader_gen.cpp). NJ_NOZCLIP : l'ancien comportement (clamp seul).
   static const bool s_no_zclip = NJ_ENV("NJ_NOZCLIP") != nullptr;
@@ -1935,6 +1965,142 @@ static void ApplyViewport() {
   }
 #endif
 }
+
+#if !defined(NJ_GLES)
+static void CloseBatch();
+// Metal (ANGLE, ES 3.0) : ni glReadPixels ni glCopyTexSubImage2D sur la profondeur. Un nuanceur lit les points
+// dans la texture de profondeur de l'EFB et les ecrit en octets dans une ligne RGBA8, copiee vers un tampon ;
+// le tampon est repris quand sa barriere est passee, comme au-dessus.
+namespace {
+constexpr int kPeekChunk = 64, kPeekWide = 1024;
+struct AnglePeek {
+  GLuint buf = 0;
+  GLsync fence = nullptr;
+  int rank = 0;
+  std::vector<std::pair<int, int>> pts;
+};
+std::vector<AnglePeek> s_ap_pending, s_ap_free;
+}
+static void angle_peek_issue(int rank, const std::vector<std::pair<int, int>> &all) {
+  if (all.empty() || !nj::angle::efb_depth_tex) return;
+  static GLuint prog = 0, fbo = 0, tex = 0, vao = 0;
+  static GLint u_p = -1, u_x = -1;
+  CloseBatch();   // les dessins en attente comptent dans la profondeur lue
+  GLint draw_fb = 0, read_fb = 0, unit = 0, bound = 0, va = 0, pack = 0;
+  glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &draw_fb);
+  glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &read_fb);
+  glGetIntegerv(GL_ACTIVE_TEXTURE, &unit);
+  glGetIntegerv(GL_VERTEX_ARRAY_BINDING, &va);
+  glGetIntegerv(GL_PIXEL_PACK_BUFFER_BINDING, &pack);
+  glActiveTexture(GL_TEXTURE0);
+  glGetIntegerv(GL_TEXTURE_BINDING_2D, &bound);
+  if (!prog) {
+    const std::string hdr = nj::runtime::gx::glsl_header_string();
+    prog = link_program((hdr + R"GLSL(
+void main() {
+  gl_Position = vec4(vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2)) * 2.0 - 1.0, 0.0, 1.0);
+}
+)GLSL").c_str(), (hdr + R"GLSL(
+uniform sampler2D zt;
+uniform ivec2 p[64];
+uniform int x0;
+out vec4 o;
+void main() {
+  float d = clamp(texelFetch(zt, p[clamp(int(gl_FragCoord.x) - x0, 0, 63)], 0).r, 0.0, 1.0);
+  uint z = min(uint(d * 16777215.0 + 0.5), 16777215u);   // 1.0 : l'arrondi en float donnait 2^24
+  o = vec4(float((z >> 16u) & 255u), float((z >> 8u) & 255u), float(z & 255u), 255.0) / 255.0;
+}
+)GLSL").c_str());
+    u_p = glGetUniformLocation(prog, "p");
+    u_x = glGetUniformLocation(prog, "x0");
+    glUseProgram(prog);
+    glUniform1i(glGetUniformLocation(prog, "zt"), 0);
+    glGenVertexArrays(1, &vao);
+    tex = nj_new_tex();
+    nj_tex2d(tex);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, kPeekWide, 1, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+    nj_tex_filter(GL_NEAREST);
+    glGenFramebuffers(1, &fbo);
+    glBindFramebuffer(GL_FRAMEBUFFER, fbo);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, tex, 0);
+  }
+  AnglePeek r;
+  if (!s_ap_free.empty()) {
+    r = std::move(s_ap_free.back());
+    s_ap_free.pop_back();
+  }
+  r.rank = rank;
+  r.pts.assign(all.begin(), all.begin() + std::min<size_t>(all.size(), kPeekWide));
+  const GLint n = (GLint)r.pts.size(), S = nj::runtime::gfx::g_scale;
+  const GLint W = nj::runtime::gfx::efb_w() - 1, H = nj::runtime::gfx::efb_h() - 1;
+  glBindFramebuffer(GL_FRAMEBUFFER, fbo);
+  nj_cap(GL_DEPTH_TEST, false);
+  nj_cap(GL_BLEND, false);
+  nj_cap(GL_SCISSOR_TEST, false);
+  nj_cap(GL_CULL_FACE, false);
+  clip_distances_off();
+  glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+  glUseProgram(prog);
+  glBindVertexArray(vao);
+  nj_tex2d(nj::angle::efb_depth_tex);
+  for (GLint at = 0; at < n; at += kPeekChunk) {
+    const GLint k = std::min(kPeekChunk, n - at);
+    GLint xy[kPeekChunk * 2];
+    for (GLint i = 0; i < k; ++i) {
+      xy[i * 2] = std::clamp(r.pts[at + i].first * S + S / 2, 0, W);
+      xy[i * 2 + 1] = std::clamp((480 - r.pts[at + i].second) * S - S / 2 - 1, 0, H);
+    }
+    glUniform2iv(u_p, k, xy);
+    glUniform1i(u_x, at);
+    glViewport(at, 0, k, 1);
+    glDrawArrays(GL_TRIANGLES, 0, 3);
+  }
+  if (!r.buf) {
+    glGenBuffers(1, &r.buf);
+    glBindBuffer(GL_PIXEL_PACK_BUFFER, r.buf);
+    glBufferData(GL_PIXEL_PACK_BUFFER, kPeekWide * 4, nullptr, GL_STREAM_READ);
+  }
+  glBindBuffer(GL_PIXEL_PACK_BUFFER, r.buf);
+  glReadPixels(0, 0, n, 1, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+  glBindBuffer(GL_PIXEL_PACK_BUFFER, (GLuint)pack);
+  r.fence = glFenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
+  s_ap_pending.push_back(std::move(r));
+  // etat du rendu GX
+  nj_tex2d((GLuint)bound);
+  glActiveTexture((GLenum)unit);
+  glBindVertexArray((GLuint)va);
+  glBindFramebuffer(GL_DRAW_FRAMEBUFFER, (GLuint)draw_fb);
+  glBindFramebuffer(GL_READ_FRAMEBUFFER, (GLuint)read_fb);
+  s_cur_prog = 0;
+  ApplyViewport();
+  set_depth_state();
+  set_blend_state();
+  set_cull_state();
+}
+static void angle_peek_collect() {
+  while (!s_ap_pending.empty()) {
+    AnglePeek &r = s_ap_pending.front();
+    const GLenum st = glClientWaitSync(r.fence, 0, 0);
+    if (st != GL_ALREADY_SIGNALED && st != GL_CONDITION_SATISFIED) break;
+    glDeleteSync(r.fence);
+    r.fence = nullptr;
+    const size_t n = r.pts.size();
+    std::vector<float> depth(n, 1.0f);
+    GLint pack = 0;
+    glGetIntegerv(GL_PIXEL_PACK_BUFFER_BINDING, &pack);
+    glBindBuffer(GL_PIXEL_PACK_BUFFER, r.buf);
+    if (const uint8_t *b = (const uint8_t *)glMapBufferRange(GL_PIXEL_PACK_BUFFER, 0, (GLsizeiptr)n * 4, GL_MAP_READ_BIT)) {
+      for (size_t i = 0; i < n; ++i)
+        depth[i] = (float)((double)((b[i * 4] << 16) | (b[i * 4 + 1] << 8) | b[i * 4 + 2]) / 16777215.0);
+      glUnmapBuffer(GL_PIXEL_PACK_BUFFER);
+    }
+    glBindBuffer(GL_PIXEL_PACK_BUFFER, (GLuint)pack);
+    nj::runtime::gx::peek::render_store(r.rank, r.pts, depth);
+    s_ap_free.push_back(std::move(r));
+    s_ap_pending.erase(s_ap_pending.begin());
+  }
+}
+#endif
 
 static void LogDraw(const GxOp &cmd) {
   const bool persp = CurrentIsPerspective();
@@ -2374,6 +2540,127 @@ static void LocateUniforms(Program &p) {
 // meme GLSL, chaque source n'est compilee qu'une fois), sinon compile dans le budget de l'image
 // (12 programmes, 8 ms). Hors budget : false, le dessin est saute plutot que dessine avec le
 // mauvais nuanceur (TEV, textures, uniformes faux) ; il apparait des que son programme est pret.
+#ifndef NJ_GLES
+// Metal : compiler un programme prend jusqu'a 250 ms, en pleine partie. Les sources deja rencontrees sont gardees dans un
+// fichier et compilees au lancement suivant par les fils d'ANGLE (GL_KHR_parallel_shader_compile), quelques-unes a la fois,
+// pendant l'ecran titre. NJ_METALPRE=0 : sans.
+namespace precomp {
+struct Job {
+  uint64_t key;
+  std::string vs, fs;
+  GLuint prog = 0;
+};
+constexpr uint32_t kMagic = 0x314D4A4E;   // « NJM1 »
+constexpr size_t kInFlight = 4, kMaxSaved = 6000;
+static std::vector<Job> queue, flying;
+static size_t next_job = 0, ready = 0;
+static std::unordered_set<uint64_t> saved;
+static bool started = false, usable = false;
+static std::chrono::steady_clock::time_point t0;
+
+static uint64_t source_key(const std::string &vs, const std::string &fs) {
+  return std::hash<std::string>{}(vs) * 1099511628211ull ^ std::hash<std::string>{}(fs);
+}
+static std::string path() { return nj::launcher::host::data_dir() + "/metal_programs.bin"; }
+
+static void start() {
+  started = true;
+  const char *e = NJ_ENV("NJ_METALPRE");
+  if (!nj::angle::on || (e && e[0] == '0')) return;
+  GLint n = 0;
+  glGetIntegerv(GL_NUM_EXTENSIONS, &n);
+  for (GLint i = 0; i < n && !usable; ++i) {
+    const char *x = (const char *)glGetStringi(GL_EXTENSIONS, (GLuint)i);
+    usable = x && !std::strcmp(x, "GL_KHR_parallel_shader_compile");
+  }
+  if (!usable) return;
+  t0 = std::chrono::steady_clock::now();
+  std::ifstream f(path(), std::ios::binary);
+  uint32_t h[3];
+  while (queue.size() < kMaxSaved && f.read((char *)h, sizeof h) && h[0] == kMagic && h[1] < (1u << 20) && h[2] < (1u << 20)) {
+    Job j;
+    j.vs.resize(h[1]);
+    j.fs.resize(h[2]);
+    if (!f.read(j.vs.data(), h[1]) || !f.read(j.fs.data(), h[2])) break;
+    j.key = source_key(j.vs, j.fs);
+    if (saved.insert(j.key).second) queue.push_back(std::move(j));
+  }
+  NJ_LOG << "[METAL] efectos guardados : " << queue.size() << std::endl;
+}
+static void launch(Job &j) {
+  j.prog = glCreateProgram();
+  const char *src[2] = {j.vs.c_str(), j.fs.c_str()};
+  for (int i = 0; i < 2; ++i) {
+    const GLuint st = glCreateShader(i ? GL_FRAGMENT_SHADER : GL_VERTEX_SHADER);
+    glShaderSource(st, 1, &src[i], nullptr);
+    glCompileShader(st);
+    glAttachShader(j.prog, st);
+    glDeleteShader(st);   // libere avec le programme
+  }
+  glLinkProgram(j.prog);   // rend la main tout de suite
+}
+// Le programme est lie : le ranger (l'attendre d'abord s'il ne l'est pas encore).
+static bool finish(Job &j) {
+  GLint linked = 0;
+  glGetProgramiv(j.prog, GL_LINK_STATUS, &linked);
+  if (!linked || s_program_by_source.count(j.key)) {
+    glDeleteProgram(j.prog);
+    return false;
+  }
+  Program p;
+  p.id = j.prog;
+  LocateUniforms(p);
+  s_program_by_source[j.key] = p;
+  ++ready;
+  return true;
+}
+// Une fois par image.
+static void tick() {
+  if (!started) start();
+  if (!usable || (next_job >= queue.size() && flying.empty())) return;
+  for (size_t i = 0; i < flying.size();) {
+    GLint done = 0;
+    glGetProgramiv(flying[i].prog, 0x91B1 /* GL_COMPLETION_STATUS_KHR */, &done);
+    if (!done) { ++i; continue; }
+    finish(flying[i]);
+    flying.erase(flying.begin() + (std::ptrdiff_t)i);
+  }
+  while (flying.size() < kInFlight && next_job < queue.size()) {
+    Job j = std::move(queue[next_job++]);
+    if (s_program_by_source.count(j.key)) continue;   // le jeu en a eu besoin avant
+    launch(j);
+    flying.push_back(std::move(j));
+  }
+  if (next_job >= queue.size() && flying.empty()) {
+    std::vector<Job>().swap(queue);
+    next_job = 0;
+    NJ_LOG << "[METAL] efectos preparados : " << ready << " en "
+           << std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count() << " ms"
+           << std::endl;
+  }
+}
+// Le jeu demande un programme encore en compilation : on n'attend que ce qui lui reste.
+static bool take(uint64_t key) {
+  for (size_t i = 0; i < flying.size(); ++i)
+    if (flying[i].key == key) {
+      const bool ok = finish(flying[i]);
+      flying.erase(flying.begin() + (std::ptrdiff_t)i);
+      return ok;
+    }
+  return false;
+}
+static void remember(uint64_t key, const std::string &vs, const std::string &fs) {
+  if (!usable || saved.size() >= kMaxSaved || !saved.insert(key).second) return;
+  std::ofstream f(path(), std::ios::binary | std::ios::app);
+  const uint32_t h[3] = {kMagic, (uint32_t)vs.size(), (uint32_t)fs.size()};
+  f.write((const char *)h, sizeof h);
+  f.write(vs.data(), (std::streamsize)vs.size());
+  f.write(fs.data(), (std::streamsize)fs.size());
+}
+}  // namespace precomp
+static void precomp_tick() { precomp::tick(); }
+#endif
+
 static bool SelectProgram(uint64_t key, uint8_t prim) {
   if (auto hit = s_shader_cache.find(key); hit != s_shader_cache.end()) {
     s_active_shader = hit->second;
@@ -2387,6 +2674,12 @@ static bool SelectProgram(uint64_t key, uint8_t prim) {
     s_active_shader = same->second;
     return true;
   }
+#ifndef NJ_GLES
+  if (precomp::take(src_key)) {
+    s_active_shader = s_shader_cache[key] = s_program_by_source[src_key];
+    return true;
+  }
+#endif
   const bool over_budget =
       s_shader_jobs >= kShaderBudget ||
       (s_shader_jobs > 0 && s_compile_ms_this_frame >= kCompileBudgetMs);
@@ -2402,8 +2695,13 @@ static bool SelectProgram(uint64_t key, uint8_t prim) {
   s_shader_cache[key] = prog;
   s_program_by_source[src_key] = prog;
   s_active_shader = prog;
-  s_compile_ms_this_frame +=
-      std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+#ifndef NJ_GLES
+  precomp::remember(src_key, src.vs_text, src.fs_text);
+#endif
+  const double link_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+  s_compile_ms_this_frame += link_ms;
+  ++nj::angle::links;
+  nj::angle::link_ms += link_ms;
   return true;
 }
 
@@ -2896,7 +3194,7 @@ static void CopyEfbToTexture(uint32_t val) {
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_SWIZZLE_B, sw[2]);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_SWIZZLE_A, sw[3]);
 #else
-    glTexParameteriv(GL_TEXTURE_2D, GL_TEXTURE_SWIZZLE_RGBA, sw);
+    desktop_swizzle(sw);
 #endif
     std::memcpy(s_copy_swizzle, sw, sizeof sw);   // relu par les jumelles, sans demander au pilote
   }
@@ -2990,8 +3288,7 @@ void main() {
     glUniform1i(s_zt_loc, 0);
     glBindVertexArray(s_va);
 #ifndef NJ_GLES
-    nj_cap(GL_CLIP_DISTANCE0, false);   // ce shader n'ecrit pas de distance de decoupe
-    nj_cap(GL_CLIP_DISTANCE1, false);
+    clip_distances_off();   // ce shader n'ecrit pas de distance de decoupe
 #endif
     glDrawArrays(GL_TRIANGLES, 0, 3);
     // etat du rendu GX
@@ -3638,7 +3935,7 @@ public:
 #ifndef NJ_GLES   // GL ES n'a pas GL_TEXTURE_LOD_BIAS (GL_INVALID_ENUM a chaque texture, 16/10)
               static constexpr GLenum kTextureLodBias = 0x8501; // GL_TEXTURE_LOD_BIAS
               const float bias = (float)(int8_t)((tm0 >> 9) & 0xFF) / 32.0f;
-              glTexParameterf(GL_TEXTURE_2D, kTextureLodBias, bias);
+              desktop_lod_bias(kTextureLodBias, bias);
 #endif
               glTexParameterf(GL_TEXTURE_2D, GL_TEXTURE_MIN_LOD, hd_tex ? 0.0f : min_lod);
               glTexParameterf(GL_TEXTURE_2D, GL_TEXTURE_MAX_LOD, hd_tex ? 1000.0f : max_lod);
@@ -3657,8 +3954,7 @@ public:
 #ifndef NJ_GLES
     // Distances de decoupe : seulement pour les shaders GX (le menu, le calque tactile, la
     // presentation n'en ecrivent pas).
-    nj_cap(GL_CLIP_DISTANCE0, false);
-    nj_cap(GL_CLIP_DISTANCE1, false);
+    clip_distances_off();
 #endif
     if (s_framelog) {
       unsigned char px[4] = {0, 0, 0, 0};

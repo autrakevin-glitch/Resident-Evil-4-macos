@@ -328,7 +328,8 @@ bool run(SDL_Window *window, std::string &game_dir, std::string &disc_image, std
 #ifdef NJ_GLES
     ImGui_ImplOpenGL3_Init("#version 300 es"_g);
 #else
-    ImGui_ImplOpenGL3_Init("#version 150"_g);
+    if (nj::angle::on) ImGui_ImplOpenGL3_Init("#version 300 es"_g);
+    else ImGui_ImplOpenGL3_Init("#version 150"_g);
 #endif
 
     // Statiques : les fils detaches peuvent finir apres la fermeture du lanceur.

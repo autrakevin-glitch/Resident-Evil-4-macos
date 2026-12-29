@@ -37,6 +37,16 @@
 #  define NJ_GL_HAS(feature) 1
 #endif
 
+// Ordinateur : le contexte vient-il d'ANGLE (OpenGL ES 3.0 par-dessus Metal, core/gl_backend.cpp) ?
+namespace nj::angle {
+inline bool on = false;
+inline const char *clip = nullptr;   // extension de gl_ClipDistance, nulle si absente
+inline bool clamp = false;           // GL_EXT_depth_clamp
+inline unsigned links = 0;          // programmes compiles, et leur temps (NJ_TIRONES)
+inline double link_ms = 0;
+inline unsigned efb_depth_tex = 0;   // profondeur de l'EFB : une texture, pour la relire par un nuanceur
+}
+
 // Compteurs d'appels GL par image (GL ES seulement : sous GLAD ces noms sont deja des macros).
 // Lus par GlRenderer::Render (ligne [GLCOUNT], avec NJ_FRAMELOG). Une incrementation par appel,
 // sur le seul fil qui parle a GL. Demande du 30/09 : qu'est-ce qui fait attendre le GPU ?

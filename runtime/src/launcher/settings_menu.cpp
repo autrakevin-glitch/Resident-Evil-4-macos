@@ -27,6 +27,7 @@
 #include "backends/imgui_impl_sdl2.h"
 
 #include "common/gl.h"
+#include "../core/gl_backend.h"
 
 #include <SDL.h>
 
@@ -245,6 +246,9 @@ void save_config(SDL_Window *window) {
         {"window_height", std::to_string(cfg.window_height)},
         {"fullscreen", fs ? "true" : "false"},
         {"vsync", g_vsync ? "true" : "false"},
+#if defined(__APPLE__) && !defined(NJ_MOBILE)
+        {"graphics_api", cfg.backend == Backend::Metal ? "\"metal\"" : "\"opengl\""},
+#endif
         {"internal_resolution", ir},
         {"framerate", g_fps_target == 0 ? std::string("\"uncapped\"") : std::to_string(g_fps_target)},
         {"output_resampling", g_resample == 1 ? "\"area\"" : "\"bilinear\""},
@@ -424,7 +428,8 @@ void init_imgui(SDL_Window *window) {
 #ifdef NJ_GLES
     ImGui_ImplOpenGL3_Init("#version 300 es"_g);
 #else
-    ImGui_ImplOpenGL3_Init("#version 150"_g);
+    if (nj::angle::on) ImGui_ImplOpenGL3_Init("#version 300 es"_g);
+    else ImGui_ImplOpenGL3_Init("#version 150"_g);
 #endif
     if (prev) ImGui::SetCurrentContext(prev);
 }
@@ -1203,6 +1208,18 @@ void menu_frame(SDL_Window *window) {
                 if (nj::native::loaded())
                     c.options.back().warn = "Native engine: the in-between pictures (60) are not available yet, the game stays at 30.";
             }
+#if defined(__APPLE__) && !defined(NJ_MOBILE)
+            if (gl_backend_metal_available()) {   // choisi ici, applique au prochain lancement (le contexte graphique est cree au demarrage)
+                static const char *const api_names[] = {"OpenGL", "Metal"};
+                static int m_api = 0;
+                m_api = Config::get().backend == Backend::Metal ? 1 : 0;
+                choice(c, "Graphics API", m_api, api_names, nullptr, 2,
+                       "How the picture is drawn. Metal is usually faster on Apple Silicon; OpenGL is the most tested. Takes effect on the next launch.");
+                c.options.back().on_change = [](int v) { Config::get().backend = v ? Backend::Metal : Backend::OpenGL; };
+                c.options.back().warn = "Restart the game to apply this change.";
+                c.options.back().warn_when = [](int v) { return (v != 0) != nj::angle::on; };
+            }
+#endif
             {
                 rm::Option o;
                 o.label = "V-Sync"; o.kind = rm::Kind::Toggle; o.value = &m_vsync;

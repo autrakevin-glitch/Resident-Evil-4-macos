@@ -699,13 +699,23 @@ static bool on() {
   }();
   return v;
 }
+// The GPU storage comes in blocks. Emptying the only one in the middle of a picture (new storage under the same buffer
+// name) relied on the driver keeping the old bytes for the draws already sent. A full block now stays as it is, and its
+// entries stay usable, while the next one fills; a block is written again only once the GPU is done with it.
+struct Arena {
+  GLuint vao = 0, vbo = 0, ebo = 0;
+  GLsync fence = nullptr;   // last draws that could read it (set when it is retired)
+};
 struct Entry {
   uint32_t vfirst, vcount, ifirst, icount;
   bool committed;
+  uint8_t slot;             // block (live[]) that holds it
 };
 static std::unordered_map<uint64_t, Entry> map;
 static std::unordered_set<uint64_t> seen;
-static GLuint vao = 0, vbo = 0, ebo = 0;
+static Arena live[2];                 // block being filled (cur) and the previous one
+static int cur = 0;
+static std::vector<Arena> retired;    // waiting for the GPU, then reused
 static size_t vused = 0, iused = 0;
 static const size_t kVerts = 600000;       // ~48 Mo
 static const size_t kIdx = kVerts * 3;
@@ -725,14 +735,24 @@ static void reset_pending() {
   pend_ok = true;
 }
 static void ensure() {
-  if (vao) return;
-  glGenVertexArrays(1, &vao);
-  glGenBuffers(1, &vbo);
-  glGenBuffers(1, &ebo);
-  glBindVertexArray(vao);
-  glBindBuffer(GL_ARRAY_BUFFER, vbo);
+  Arena &a = live[cur];
+  if (a.vao) return;
+  for (size_t i = 0; i < retired.size(); ++i) {
+    const GLenum st = retired[i].fence ? glClientWaitSync(retired[i].fence, 0, 0) : GL_ALREADY_SIGNALED;
+    if (st != GL_ALREADY_SIGNALED && st != GL_CONDITION_SATISFIED) continue;
+    a = retired[i];
+    if (a.fence) glDeleteSync(a.fence);
+    a.fence = nullptr;
+    retired.erase(retired.begin() + (std::ptrdiff_t)i);
+    return;
+  }
+  glGenVertexArrays(1, &a.vao);
+  glGenBuffers(1, &a.vbo);
+  glGenBuffers(1, &a.ebo);
+  glBindVertexArray(a.vao);
+  glBindBuffer(GL_ARRAY_BUFFER, a.vbo);
   glBufferData(GL_ARRAY_BUFFER, kVerts * sizeof(PackedVtx), nullptr, GL_STATIC_DRAW);
-  glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, ebo);
+  glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, a.ebo);
   glBufferData(GL_ELEMENT_ARRAY_BUFFER, kIdx * sizeof(uint32_t), nullptr, GL_STATIC_DRAW);
   SetupVertexAttribs();
 }
@@ -740,7 +760,8 @@ static void ensure() {
 static void commit() {
   if (stage_keys.empty()) return;
   ensure();
-  glBindVertexArray(vao);
+  const GLuint vbo = live[cur].vbo, ebo = live[cur].ebo;
+  glBindVertexArray(live[cur].vao);
   glBindBuffer(GL_ARRAY_BUFFER, vbo);
   // Versement par copie cote GPU (defaut) : les octets partent dans un tampon de transit neuf
   // (glBufferData, stockage frais : aucune attente), puis glCopyBufferSubData les place dans le
@@ -761,13 +782,15 @@ static void commit() {
     glBufferSubData(GL_ELEMENT_ARRAY_BUFFER, (GLintptr)(stage_i0 * sizeof(uint32_t)), ibytes,
                     stage_i.data());
   } else {
-    static GLuint s_transit = 0;
-    if (!s_transit) glGenBuffers(1, &s_transit);
-    glBindBuffer(GL_COPY_READ_BUFFER, s_transit);
+    static GLuint s_transits[16] = {};   // in turn: never the one that a copy still to run is reading
+    static unsigned s_turn = 0;
+    if (!s_transits[0]) glGenBuffers(16, s_transits);
+    glBindBuffer(GL_COPY_READ_BUFFER, s_transits[s_turn++ & 15]);
     glBufferData(GL_COPY_READ_BUFFER, vbytes, stage_v.data(), GL_STREAM_DRAW);
     glBindBuffer(GL_COPY_WRITE_BUFFER, vbo);
     glCopyBufferSubData(GL_COPY_READ_BUFFER, GL_COPY_WRITE_BUFFER, 0,
                         (GLintptr)(stage_v0 * sizeof(PackedVtx)), vbytes);
+    glBindBuffer(GL_COPY_READ_BUFFER, s_transits[s_turn++ & 15]);
     glBufferData(GL_COPY_READ_BUFFER, ibytes, stage_i.data(), GL_STREAM_DRAW);
     glBindBuffer(GL_COPY_WRITE_BUFFER, ebo);
     glCopyBufferSubData(GL_COPY_READ_BUFFER, GL_COPY_WRITE_BUFFER, 0,
@@ -789,22 +812,27 @@ static void commit() {
 static void store(uint64_t key) {
   const size_t nv = s_pend.size(), ni = s_indices.size();
   if (vused + nv > kVerts || iused + ni > kIdx) {
-    // Plein : tout recommencer (une salle nouvelle). Les versements en attente partent aussi.
-    map.clear();
-    seen.clear();
-    stage_v.clear();
-    stage_i.clear();
-    stage_keys.clear();
-    vused = iused = stage_v0 = stage_i0 = 0;
     if (nv > kVerts || ni > kIdx) return;
-    if (vao) {   // nouveau stockage : le GPU peut encore lire l'ancien
-      glBindVertexArray(vao);
-      glBindBuffer(GL_ARRAY_BUFFER, vbo);
-      glBufferData(GL_ARRAY_BUFFER, kVerts * sizeof(PackedVtx), nullptr, GL_STATIC_DRAW);
-      glBufferData(GL_ELEMENT_ARRAY_BUFFER, kIdx * sizeof(uint32_t), nullptr, GL_STATIC_DRAW);
+    // Full: the entries waiting go to this block, then the older of the two is retired and a clean one takes its place.
+    commit();
+    const int old = cur ^ 1;
+    size_t gone = 0;
+    for (auto it = map.begin(); it != map.end();)
+      if (it->second.slot == old) { it = map.erase(it); ++gone; }
+      else ++it;
+    if (live[old].vao) {
+      live[old].fence = glFenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
+      retired.push_back(live[old]);
+      live[old] = Arena{};
     }
+    cur = old;
+    if (seen.size() > 200000) seen.clear();
+    vused = iused = stage_v0 = stage_i0 = 0;
+    static uint64_t swaps = 0;
+    NJ_LOG << "[RESIDENT] block full (" << ++swaps << "): " << gone << " batches dropped, " << map.size() << " kept, "
+           << retired.size() << " blocks waiting for the GPU" << std::endl;
   }
-  Entry e{(uint32_t)vused, (uint32_t)nv, (uint32_t)iused, (uint32_t)ni, false};
+  Entry e{(uint32_t)vused, (uint32_t)nv, (uint32_t)iused, (uint32_t)ni, false, (uint8_t)cur};
   stage_v.insert(stage_v.end(), s_pend.begin(), s_pend.end());
   for (uint32_t ix : s_indices) stage_i.push_back(ix + (uint32_t)vused);
   vused += nv;
@@ -1257,7 +1285,7 @@ static void submit_pending() {
         ++rprof::cnt_flush;
         ++resident::hits;
         resident::hit_verts += e.vcount;
-        glBindVertexArray(resident::vao);
+        glBindVertexArray(resident::live[e.slot].vao);
         g_jr_gldraw.fetch_add(1, std::memory_order_relaxed);
         glDrawElements(s_batch_glmode, (GLsizei)e.icount, GL_UNSIGNED_INT,
                        (const void *)(uintptr_t)(e.ifirst * sizeof(uint32_t)));
@@ -1317,7 +1345,17 @@ static void submit_pending() {
     glFinish();
     rprof::acc[rprof::FINISH] += rprof::now_us() - f0;
   }
-  if (nv > kRingVerts || ni > kRingIdx || s_upload_orphan) {
+  // The ring is written without synchronization, so nothing may land on bytes that the GPU has still to read. New storage
+  // under the same name on every lap left that to the driver; when the GPU falls behind, pictures came out shredded.
+  // Eight parts, each with a fence: a part is written again only once its draws are finished. NJ_RINGFENCE=0: old way.
+  static const bool s_fenced = [] {
+    const char *e = NJ_ENV("NJ_RINGFENCE");
+    return !(e && e[0] == '0');
+  }();
+  static const size_t kPartV = kRingVerts / 8, kPartI = kRingIdx / 8;
+  const bool oversized = s_fenced && (nv > kPartV || ni > kPartI);   // rare
+  if (nv > kRingVerts || ni > kRingIdx || oversized || s_upload_orphan) {
+    if (oversized) glFinish();
     const uint64_t rp_o0 = rprof::mode() ? rprof::now_us() : 0;
     // Lot hors norme : l'ancien chemin, tel quel.
     glBufferData(GL_ARRAY_BUFFER, nv * sizeof(PackedVtx), s_pend.data(), GL_STREAM_DRAW);
@@ -1333,7 +1371,41 @@ static void submit_pending() {
     ClearBatch();
     return;
   }
-  if (s_ring_v + nv > kRingVerts || s_ring_i + ni > kRingIdx) {
+  static GLsync s_part_fence[8] = {};
+  static int s_part = -1;   // -1: the ring has no storage of its own yet
+  if (s_fenced) {
+    if (s_part < 0 || s_ring_v == kRingVerts) {   // first time, or after an oversized batch took the buffer
+      if (s_part >= 0) glFinish();
+      glBufferData(GL_ARRAY_BUFFER, kRingVerts * sizeof(PackedVtx), nullptr, GL_STREAM_DRAW);
+      glBufferData(GL_ELEMENT_ARRAY_BUFFER, kRingIdx * sizeof(uint32_t), nullptr, GL_STREAM_DRAW);
+      for (GLsync &f : s_part_fence) {
+        if (f) glDeleteSync(f);
+        f = nullptr;
+      }
+      s_part = 0;
+      s_ring_v = s_ring_i = 0;
+    } else if (s_ring_v + nv > (size_t)(s_part + 1) * kPartV || s_ring_i + ni > (size_t)(s_part + 1) * kPartI) {
+      if (s_part_fence[s_part]) glDeleteSync(s_part_fence[s_part]);
+      s_part_fence[s_part] = glFenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
+      s_part = (s_part + 1) & 7;
+      if (GLsync &f = s_part_fence[s_part]; f) {
+        GLenum st = glClientWaitSync(f, 0, 0);
+        if (st == GL_TIMEOUT_EXPIRED) {
+          const auto w0 = std::chrono::steady_clock::now();
+          st = glClientWaitSync(f, GL_SYNC_FLUSH_COMMANDS_BIT, 1000000000ull);
+          static uint64_t waits = 0;
+          if (++waits <= 50 || waits % 100 == 0)
+            NJ_LOG << "[RING] GPU behind (" << waits << "): waited "
+                   << std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - w0).count() << " ms"
+                   << std::endl;
+        }
+        glDeleteSync(f);
+        f = nullptr;
+      }
+      s_ring_v = (size_t)s_part * kPartV;
+      s_ring_i = (size_t)s_part * kPartI;
+    }
+  } else if (s_ring_v + nv > kRingVerts || s_ring_i + ni > kRingIdx) {
     glBufferData(GL_ARRAY_BUFFER, kRingVerts * sizeof(PackedVtx), nullptr, GL_STREAM_DRAW);
     glBufferData(GL_ELEMENT_ARRAY_BUFFER, kRingIdx * sizeof(uint32_t), nullptr, GL_STREAM_DRAW);
     s_ring_v = s_ring_i = 0;

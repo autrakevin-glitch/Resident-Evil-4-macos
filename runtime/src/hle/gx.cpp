@@ -652,6 +652,9 @@ static void RenderStage() {
                 frame.emplace_back(std::move(c));
         }
         s_carry.pop_front((size_t)last_end + 1);
+        static uint64_t merged = 0;
+        if (++merged <= 50 || merged % 100 == 0)
+            NJ_LOG << "[GX] two game pictures at once (" << merged << "): the first was not drawn" << std::endl;
     }
     carry_lk.unlock();
 

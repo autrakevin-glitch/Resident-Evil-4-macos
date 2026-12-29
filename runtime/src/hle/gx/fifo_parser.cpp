@@ -43,6 +43,42 @@ public:
 private:
     void* m_ = nullptr;   // SRWLOCK_INIT
 };
+#elif defined(__APPLE__)
+#include <atomic>
+#include <thread>
+// macOS builds std::shared_mutex from a mutex and two condition variables: with the vertices decoded on three threads,
+// a third of their time went into it. The sections it guards are a table lookup or an insertion: a word is enough.
+class NjSharedMutex {
+public:
+    void lock() {
+        for (unsigned n = 0;; ++n) {
+            int32_t free = 0;
+            if (m_.load(std::memory_order_relaxed) == 0 &&
+                m_.compare_exchange_weak(free, -1, std::memory_order_acquire, std::memory_order_relaxed)) return;
+            wait(n);
+        }
+    }
+    void unlock() { m_.store(0, std::memory_order_release); }
+    void lock_shared() {
+        for (unsigned n = 0;; ++n) {
+            int32_t v = m_.load(std::memory_order_relaxed);
+            if (v >= 0 && m_.compare_exchange_weak(v, v + 1, std::memory_order_acquire, std::memory_order_relaxed)) return;
+            wait(n);
+        }
+    }
+    void unlock_shared() { m_.fetch_sub(1, std::memory_order_release); }
+private:
+    static void wait(unsigned n) {
+        if (n < 64) {
+#if defined(__aarch64__)
+            __asm__ volatile("isb");
+#endif
+        } else {
+            std::this_thread::yield();
+        }
+    }
+    std::atomic<int32_t> m_{0};   // -1: writer, n > 0: readers
+};
 #else
 using NjSharedMutex = std::shared_mutex;
 #endif

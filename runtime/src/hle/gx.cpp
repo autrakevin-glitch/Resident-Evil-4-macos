@@ -74,6 +74,7 @@ struct PendingFlush {
     std::shared_ptr<const std::vector<uint8_t>> bytes;  // null: tracked only
 };
 static std::vector<PendingFlush> g_volatile_pending;
+static std::atomic<bool> s_vol_copied{false};   // the vertices the game rewrites are being copied (CopyFlushedRange)
 static std::atomic<uint64_t> g_prof_vol_calls{0}, g_prof_vol_bytes{0};
 
 // Listes d'affichage photographiees a l'appel (GXCallDisplayList) : le FIFO n'est analyse que bien
@@ -503,7 +504,8 @@ static bool ParseStage() {
     // Levier A (early_drawdone) : le jeu repart des l'analyse. Ses tampons reecrits sont deja
     // figes (copies videes, overlays des dessins) ; ce qui reste lu en memoire vivante est
     // surveille (empreinte, g_race_draws, colonne rc= du journal).
-    if (nj::runtime::gfx::g_early_drawdone) nj::runtime::gx::FlushDeferredPeSignals();
+    // Without the copies (room r100), the game must wait until the vertices have been read, as on the console.
+    if (nj::runtime::gfx::g_early_drawdone && s_vol_copied.load(std::memory_order_relaxed)) nj::runtime::gx::FlushDeferredPeSignals();
 
     // Decoder maintenant, tant que la memoire du jeu contient ce que ces dessins indexent : RE4
     // habille ses personnages sur le processeur dans un tampon que l'image suivante reecrit ; decoder
@@ -1191,6 +1193,7 @@ static void CopyFlushedRange(GuestCpu& ctx) {
     // fait effacer TOUTES les copies encore actives (celles de la salle d'avant ; un vidage sans octets ne les effacait que
     // s'il les recouvrait, 28/10 : r100 gardait ses surfaces geantes).
     static bool was_off = false;
+    s_vol_copied.store(copy && !room_off, std::memory_order_relaxed);
     if (room_off) {
         if (!was_off) {
             was_off = true;

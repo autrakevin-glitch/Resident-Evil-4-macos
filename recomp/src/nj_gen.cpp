@@ -241,9 +241,11 @@ bool analyze(GenState& g) {
     env.img = &img;
     env.entry_name = [gp](uint32_t a) -> std::string {
         // Functions that run_at replaces or wraps (dispatch.cpp, USA retail): PADRead, PlWepLockCtrl,
-        // getMarkerPos, getPitch, drawLaserSight, PlWepHitCheck2. A direct call would skip the hook.
+        // getMarkerPos, getPitch, drawLaserSight, PlWepHitCheck2, DCFlushRangeNoSync, DCStoreRangeNoSync. A direct call
+        // would skip the hook.
         static const std::unordered_set<uint32_t> kHooked = {0x8007B9B8u, 0x8014415Cu, 0x8003E638u,
-                                                             0x80143794u, 0x8003E170u, 0x80142FE8u};
+                                                             0x80143794u, 0x8003E170u, 0x80142FE8u,
+                                                             0x800697A4u, 0x800697D0u};
         if (kHooked.count(a)) return ""_g;
         auto it = gp->entry_of.find(a);
         if (it == gp->entry_of.end()) return ""_g;

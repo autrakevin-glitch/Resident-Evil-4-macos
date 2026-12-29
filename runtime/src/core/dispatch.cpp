@@ -28,6 +28,7 @@ extern "C" void nj_p3_jit_start();   // p3_jit.cpp (NJ_P3_JIT) ou p3_jit_stub.cp
 extern "C" bool nj_p3_host_open();   // p3_host.cpp (NJ_P3_JIT) ou p3_jit_stub.cpp
 #include "runtime/game_version.h"
 extern "C" void PADRead(nj::runtime::GuestCpu& ctx);   // hle/pad.cpp (NJ_LIMPIO)
+extern "C" void DCStoreRangeNoSync(nj::runtime::GuestCpu& ctx);   // hle/gx.cpp
 // NJ_USA_AIM : visee a la souris (hle/wii_aim.cpp) sur le DOL USA comercial
 using NjGuestFn = void (*)(nj::runtime::GuestCpu&);
 void nj_wii_PlWepLockCtrl(nj::runtime::GuestCpu&, NjGuestFn);
@@ -160,6 +161,13 @@ inline void run_at(GuestCpu& ctx) {
     // NJ_USA_PADREAD : PADRead del DOL USA comercial
     if (target == 0x8007B9B8u && game_version() == GameVersion::Usa) {
         ::PADRead(ctx);
+        ctx.pc = ctx.lr;
+        return;
+    }
+    // DCFlushRangeNoSync and DCStoreRangeNoSync of the retail USA disc: the game has just written vertices for the GPU.
+    // They are copied now, before it reuses the buffer; read later, they mix two pictures and characters explode.
+    if ((target == 0x800697A4u || target == 0x800697D0u) && game_version() == GameVersion::Usa) {
+        ::DCStoreRangeNoSync(ctx);
         ctx.pc = ctx.lr;
         return;
     }

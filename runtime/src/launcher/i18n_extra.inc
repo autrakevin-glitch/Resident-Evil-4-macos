@@ -124,7 +124,6 @@ static const Extra kExtra[] = {
     {"Remaster (test)", "Remaster (prueba)"},
     {"Remaster: new standing, walking and running, also when he is hurt; pistols in one hand, long weapons in two. Aiming is still the original one.",
      "Remaster: nueva forma de estar quieto, caminar y correr, también herido; las pistolas en una mano y las armas largas en dos. Apuntar sigue como en el original."},
-    {"Side steps (like the remake)", "Pasos laterales (como el remake)"},
     {"How Leon moves", "Cómo se mueve Leon"},
     {"The camera stays behind Leon. Left and right turn him; the mouse only looks around, and then the view goes back behind him.",
      "La cámara va detrás de Leon. Izquierda y derecha lo giran; el ratón solo mira alrededor y luego la vista vuelve detrás de él."},
@@ -159,7 +158,7 @@ static const Extra kExtra[] = {
     {"Started with a fixed choice (NJ_GRAPHICS), which wins this time.", "Abierto con un motor fijo (NJ_GRAPHICS), que manda esta vez."},
 };
 
-// The question of crosshair_notice.cpp, in every language: fr, pt, es, de, it, ru, tr, pl, ja, ko, zh (the order of kLangs after English).
+// The question of crosshair_notice.cpp and the name of a movement, in every language: fr, pt, es, de, it, ru, tr, pl, ja, ko, zh (the order of kLangs after English).
 static const char *const kEvery[][12] = {
     {"The camera is going to change",
      "La caméra va changer", "A câmera vai mudar", "La cámara va a cambiar", "Die Kamera ändert sich", "La telecamera cambierà", "Камера изменится", "Kamera değişecek", "Kamera się zmieni", "カメラが変わります", "카메라가 바뀝니다", "镜头将会改变"},
@@ -173,4 +172,6 @@ static const char *const kEvery[][12] = {
      "Accepter", "Aceitar", "Aceptar", "Annehmen", "Accetta", "Принять", "Kabul et", "Akceptuj", "決定", "확인", "接受"},
     {"Turn the crosshair off",
      "Désactiver le réticule", "Desativar a mira", "Desactivar el crosshair", "Fadenkreuz ausschalten", "Disattiva il mirino", "Отключить прицел", "Nişangâhı kapat", "Wyłącz celownik", "照準をオフにする", "조준점 끄기", "关闭准星"},
+    {"Side steps (test)",
+     "Pas latéraux (test)", "Passos laterais (teste)", "Pasos laterales (prueba)", "Seitschritte (Test)", "Passi laterali (prova)", "Шаги вбок (тест)", "Yan adımlar (test)", "Kroki w bok (test)", "横歩き（テスト）", "옆걸음 (테스트)", "横向移动（测试）"},
 };

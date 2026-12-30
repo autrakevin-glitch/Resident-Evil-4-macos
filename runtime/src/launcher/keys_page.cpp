@@ -131,7 +131,7 @@ rm::Category category() {
     title("How Leon moves");
     {
         enum { Original, Turn, Side };
-        static const char *const names[] = {N_("Original"), N_("Turn Leon"), N_("Side steps (like the remake)")};
+        static const char *const names[] = {N_("Original"), N_("Turn Leon"), N_("Side steps (test)")};
         static const int values[] = {Original, Turn, Side};
         static const char *const hints[] = {
             "The camera stays behind Leon. Left and right turn him; the mouse only looks around, and then the view goes back behind him.",

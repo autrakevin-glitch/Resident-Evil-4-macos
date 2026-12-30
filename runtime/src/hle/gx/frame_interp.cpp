@@ -139,6 +139,7 @@ void timed_render(FrameRenderer* r) {
 // ---- Analyse d'une image : ce qui identifie chaque dessin --------------------------------------------------
 
 struct DrawInfo {
+    uint64_t mesh;    // full + content of the mesh, when the decoder knows it
     uint64_t full;    // forme + etat du nuanceur + textures
     uint64_t loose;   // the same without the texture addresses (see group_draws)
     float t[3];       // translation de la matrice (espace vue) ; 0 sans matrice deportee
@@ -222,7 +223,18 @@ uint64_t state_hash() {
     return whole ? whole_state_hash() : used_state_hash(true);
 }
 
+// The raw copy only survives in a draw found in the decode cache: a key made of its addresses changes for the same mesh
+// the first time it is decoded again, and the whole room went without partners for one picture. NJ_FI_KEY=0: that key.
+bool stable_keys() {
+    static const bool on = [] {
+        const char* e = NJ_ENV("NJ_FI_KEY");
+        return !(e && e[0] == '0');
+    }();
+    return on;
+}
 uint64_t draw_shape_key(const GxOp& c) {
+    if (stable_keys() && !c.pull)
+        return mix64(mix64(1469598103934665603ull, c.prim_type), c.verts().size());
     uint64_t h = 1469598103934665603ull;
     h = mix64(h, c.prim_type);
     if (c.raw) {
@@ -296,6 +308,7 @@ void analyze(const std::vector<GxOp>& f, std::vector<DrawInfo>& out, std::vector
             const uint64_t shape = draw_shape_key(c);
             d.full = mix64(shape, sh);
             d.loose = mix64(shape, sl);
+            d.mesh = stable_keys() ? mix64(d.full, c.geom_hash) : d.full;
             d.mtx = c.xf_gpu;
             d.flat = !ortho && flat_draw(c);
             d.persp = !ortho && !d.flat;
@@ -461,35 +474,37 @@ void group_draws() {
     seen.assign(na + nb + 1, 0);
     for (size_t i = 0; i < na; ++i)
         if (s_info_a[i].persp)
-            seen[ga[i] = s_table.add(s_info_a[i].full)] |= 1;
+            seen[ga[i] = s_table.add(s_info_a[i].mesh)] |= 1;
     for (size_t j = 0; j < nb; ++j)
         if (s_info_b[j].persp)
-            seen[gb[j] = s_table.add(s_info_b[j].full)] |= 2;
+            seen[gb[j] = s_table.add(s_info_b[j].mesh)] |= 2;
     uint32_t groups = s_table.count();
-    if (!strict) {
-        // Separate table for the loose signatures: numbers follow those of the strict ones.
-        static SigTable loose;
-        const uint32_t base = groups;
-        bool cleared = false;
-        auto relax = [&](const std::vector<DrawInfo>& v, std::vector<uint32_t>& g, uint8_t mine) {
-            for (size_t i = 0; i < v.size(); ++i)
-                if (v[i].persp && seen[g[i]] == mine) {
-                    if (!cleared) {
-                        loose.reset(na + nb);
-                        cleared = true;
-                    }
-                    g[i] = base + loose.add(v[i].loose);
-                }
-        };
+    // Draws left alone (seen in one picture only) are grouped again with a wider signature, numbered after the others.
+    static SigTable wider;
+    auto relax = [&](uint64_t DrawInfo::*sig) {
         bool orphan_b = false;
         for (size_t j = 0; j < nb && !orphan_b; ++j)
             orphan_b = s_info_b[j].persp && seen[gb[j]] == 2;
-        if (orphan_b) {
-            relax(s_info_b, gb, 2);
-            relax(s_info_a, ga, 1);
-            groups += loose.count();
-        }
-    }
+        if (!orphan_b)
+            return;
+        const uint32_t base = groups;
+        wider.reset(na + nb);
+        seen.resize(base + na + nb + 1, 0);
+        auto regroup = [&](const std::vector<DrawInfo>& v, std::vector<uint32_t>& g, uint8_t mine) {
+            for (size_t i = 0; i < v.size(); ++i)
+                if (v[i].persp && seen[g[i]] == mine)
+                    seen[g[i] = base + wider.add(v[i].*sig)] |= mine | 4;
+        };
+        regroup(s_info_b, gb, 2);
+        regroup(s_info_a, ga, 1);
+        for (size_t k = base; k < seen.size(); ++k)
+            seen[k] &= 3;
+        groups += wider.count();
+    };
+    if (stable_keys())
+        relax(&DrawInfo::full);
+    if (!strict)
+        relax(&DrawInfo::loose);
     Groups& G = s_groups;
     G.start.assign(groups + 1, 0);
     G.in_b.assign(groups, 0);

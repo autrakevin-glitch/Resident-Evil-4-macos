@@ -84,6 +84,8 @@ Default keys. Each action takes up to two keys, mouse buttons or wheel notches; 
 
 **F10 > Aim > Aim speed-up** (**Original** or **Fast**) is how long Leon takes to raise a gun or the knife: Fast cuts it to about half, and the first slash comes sooner. Rate of fire, damage and reloading stay the same. With either, the mouse moves the aim from the first moment and a Fire pressed while he raises the weapon goes off as soon as it is up.
 
+**F10 > Textures** (macOS) installs the *Resident Evil 4 HD Project* for GameCube, by Albert Marin and Cris Morales, converted by SpiderCop. **Download** opens its page in the browser; **Install** reads the .rar you choose, without changing it, and takes about two minutes and 10 GB. Nightjar contains no picture of the pack. The textures are loaded in the background, in native Metal and OpenGL.
+
 **F10** always opens Nightjar's own menu.
 
 ## 60 FPS mode

@@ -374,6 +374,8 @@ TexCache& TexCache::get() {
 // (S5, 1,8 Go) jusqu'a la mort par le tueur de memoire d'Android. Android : un dixieme de la RAM entre 96 et 512 Mo ; PC : 1,5 Go.
 static uint64_t cache_budget_bytes() {
     static const uint64_t b = [] {
+        if (const char* e = NJ_ENV("NJ_TEXBUDGET"))   // tests: megabytes
+            return (uint64_t)std::max(16, std::atoi(e)) << 20;
 #if defined(__ANDROID__)
         uint64_t total = 0;
         if (FILE* f = std::fopen("/proc/meminfo", "r")) {

@@ -710,6 +710,14 @@ fragment float4 f(constant U &u [[buffer(0)]]) { return u.color; })";
   void primitive(const GxOp &c) {
     if (c.verts().empty()) return;
     const int topo = topology(c.prim_type);
+    if (g_gxregs.xf[0x10] & 0x41 || g_gxregs.xf[0x11] & 0x41) {   // alpha of the vertices
+      const auto &v = c.verts();
+      const bool ones = std::all_of(v.begin(), v.end(), [](const GxVertex &q) { return q.color[3] == 1.0f; });
+      if (ones != ones_) {
+        close_batch(kPe);
+        ones_ = ones;
+      }
+    }
     const bool moved = std::memcmp(pos_, c.xf_pos, sizeof pos_) != 0 || std::memcmp(nrm_, c.xf_nrm, sizeof nrm_) != 0;
     if (!open_ || topo != topo_ || moved) {
       if (open_) flush();
@@ -968,6 +976,8 @@ fragment float4 f(constant U &u [[buffer(0)]]) { return u.color; })";
   };
   std::unordered_map<uint64_t, Shape> shapes_;
   bool soft_ = false;
+  bool ones_ = false;   // the vertices of the batch have an alpha of 1
+  float solid_ = 0;     // so has all it draws: the alpha to write
   uint64_t drawn_ = 0;
   static void vertex(const GxVertex &s, Vertex &v) {   // v is zero
     if (s.has_color) std::copy_n(s.color, 4, v.color);
@@ -1008,7 +1018,7 @@ fragment float4 f(constant U &u [[buffer(0)]]) { return u.color; })";
       vertex_uniforms();
     }
     if (d & (kPe | kOther)) want_.pipeline = pipeline();
-    if ((d & (kTex | kOther)) || !fragment_u_.buf) fragment_uniforms();
+    if ((d & (kTex | kOther)) || !fragment_u_.buf || solid_ != fu_sent_.detail[2]) fragment_uniforms();
     if (!vertex_u_.buf) vertex_uniforms();
   }
 
@@ -1186,6 +1196,7 @@ fragment float4 f(constant U &u [[buffer(0)]]) { return u.color; })";
   void fragment_uniforms() {
     FragmentU u{};
     if (soft_) u.detail[0] = 1.0f, u.detail[1] = 1.1f;
+    u.detail[2] = solid_;
     projection(u.mvp);
     u.alpha_ref[0] = (float)g_gxregs.atest.ref[0] / 255.0f;
     u.alpha_ref[1] = (float)g_gxregs.atest.ref[1] / 255.0f;
@@ -1269,9 +1280,92 @@ fragment float4 f(constant U &u [[buffer(0)]]) { return u.color; })";
     MTLColorWriteMask mask = MTLColorWriteMaskAll;
     bool detailed = false;   // the improved characters: finer textures
     bool flat = false;       // fog without perspective
+    bool solid = false;      // the alpha is 1 everywhere: no test
   };
 
   static bool perspective_fog() { return perspective() && g_gxregs.proj.m[5] != 0.0f; }
+
+  // ---- what the game blends though nothing shows through ----------------------------------------------------------------
+  // The game asks for blending nearly everywhere, and so the GPU has to work out every hidden surface too. Where the alpha can only be 1
+  // the result of the blend is the colour itself: without it, the picture is the same and what is hidden costs nothing.
+  struct Range { float lo, hi; };
+
+  // The alpha of colour channel `ch` (gx_channel in the vertex shader). `one`: that of all the vertices is 1.
+  static Range channel_alpha(int ch, bool one) {
+    const uint32_t cc = g_gxregs.xf[(size_t)(0x0E + ch)], ac = g_gxregs.xf[(size_t)(0x10 + ch)];
+    const auto full = [&](bool vertex, size_t reg) { return vertex ? one : (g_gxregs.xf[reg] & 0xFF) == 0xFF; };
+    if (!full(ac & 1, (size_t)(0x0C + ch)) || ((ac & 2) && !full(ac & 0x40, (size_t)(0x0A + ch)))) return {0, 1};
+    if (cc & 2) {   // the lights add to it: they must not take away
+      const uint32_t dif = (cc >> 7) & 3, att = (cc >> 9) & 3, mask = ((cc >> 2) & 15) | (((cc >> 11) & 15) << 4);
+      for (int l = 0; l < 8; ++l) {
+        if (!(mask >> l & 1)) continue;
+        const float *p = g_gxregs.xfm.light[l];
+        uint32_t rgba;
+        std::memcpy(&rgba, &p[3], 4);
+        if (!(rgba & 0xFF)) continue;
+        if (dif == 1 || ((att & 1) && !(p[7] >= 0 && p[8] >= 0 && p[9] >= 0))) return {0, 1};
+      }
+    }
+    return {1, 1};
+  }
+
+  static Range tev_alpha(bool one) {   // what comes out of the last stage, whatever the textures hold
+    const Range any{0, 1};
+    const Range chan[3] = {channel_alpha(0, one), channel_alpha(1, one), {1, 1}};
+    Range reg[4];
+    float c[4];
+    for (int i = 0; i < 4; ++i) {
+      tev_pair(g_gxregs.tev_reg[i * 2], g_gxregs.tev_reg[i * 2 + 1], c);
+      reg[i] = {c[3], c[3]};
+    }
+    const auto alpha_kept = [](uint32_t table) {   // the swizzle leaves alpha where it is (tev_shader_gen.cpp)
+      const uint32_t lo = g_gxregs.bp[(size_t)(0xF6 + 2 * table)], hi = g_gxregs.bp[(size_t)(0xF7 + 2 * table)];
+      return !((lo | hi) & 0x80000000u) || ((hi >> 2) & 3) == 3;
+    };
+    const int stages = g_gxregs.n_tev ? g_gxregs.n_tev : 1;
+    for (int i = 0; i < stages && i < 16; ++i) {
+      const TevStage &s = g_gxregs.tev[i];
+      const Range ras = s.chan >= 2 ? chan[2] : alpha_kept(g_gxregs.bp[(size_t)(0xC1 + 2 * i)] & 3) ? chan[s.chan] : any;
+      Range in[4];
+      for (int k = 0; k < 4; ++k) {
+        const int sel = s.alpha.in[k];
+        in[k] = sel < 4 ? reg[sel] : sel == 4 ? any : sel == 5 ? ras : Range{0, 0};
+        if (sel != 6) continue;
+        const uint32_t konst = (g_gxregs.bp[(size_t)(0xF6 + i / 2)] >> ((i % 2 ? 14 : 4) + 5)) & 0x1F;
+        float v = konst <= 7 ? (float)(8 - konst) / 8.0f : 0.0f;
+        if (konst >= 16) {
+          const size_t which = (konst - 16) % 4;
+          tev_pair(g_gxregs.tev_konst[which * 2], g_gxregs.tev_konst[which * 2 + 1], c);
+          v = c[(konst - 16) / 4];
+        }
+        in[k] = {v, v};
+      }
+      Range m{1e9f, -1e9f};   // mix(a, b, c): its extremes are at theirs
+      for (int k = 0; k < 8; ++k) {
+        const float a = k & 1 ? in[0].hi : in[0].lo, b = k & 2 ? in[1].hi : in[1].lo, t = k & 4 ? in[2].hi : in[2].lo, v = a + (b - a) * t;
+        m = {std::min(m.lo, v), std::max(m.hi, v)};
+      }
+      const float bias = s.alpha.bias == 1 ? 0.5f : s.alpha.bias == 2 ? -0.5f : 0.0f;
+      const float scale = s.alpha.scale == 1 ? 2.0f : s.alpha.scale == 2 ? 4.0f : s.alpha.scale == 3 ? 0.5f : 1.0f;
+      Range out = s.alpha.op == 1 ? Range{in[3].lo - m.hi, in[3].hi - m.lo} : Range{in[3].lo + m.lo, in[3].hi + m.hi};
+      out = {(out.lo + bias) * scale, (out.hi + bias) * scale};
+      if (s.alpha.clamp == 1) out = {std::clamp(out.lo, 0.0f, 1.0f), std::clamp(out.hi, 0.0f, 1.0f)};
+      reg[s.alpha.dest & 3] = out;
+    }
+    return reg[0];
+  }
+
+  static bool solid(bool one) {
+    const Range a = tev_alpha(one);
+    if (a.lo != 1.0f || a.hi != 1.0f) return false;
+    const auto pass = [](int cmp, uint8_t ref) {
+      const float r = (float)ref / 255.0f;
+      return cmp == 1 ? 1.0f < r : cmp == 2 ? 1.0f == r : cmp == 3 ? 1.0f <= r : cmp == 4 ? 1.0f > r : cmp == 5 ? 1.0f != r : cmp == 6 ? 1.0f >= r : cmp == 7;
+    };
+    const AlphaCmp &t = g_gxregs.atest;
+    const bool p = pass(t.cmp[0], t.ref[0]), q = pass(t.cmp[1], t.ref[1]);
+    return t.op == 0 ? p && q : t.op == 1 ? p || q : t.op == 2 ? p != q : p == q;
+  }
 
   Pipeline *pipeline() {
     static const MTLBlendFactor kSrc[8] = {MTLBlendFactorZero, MTLBlendFactorOne, MTLBlendFactorDestinationColor,
@@ -1305,6 +1399,16 @@ fragment float4 f(constant U &u [[buffer(0)]]) { return u.color; })";
       b.dst_a = MTLBlendFactorZero;
       b.op_a = MTLBlendOperationAdd;
       want_.const_alpha = (float)(c1 & 0xFF) / 255.f;
+    }
+    solid_ = 0;
+    static const bool off = env_int("NJ_SOLID", 1) == 0;
+    if (!off && blend && !sub && b.src == MTLBlendFactorSourceAlpha && b.dst == MTLBlendFactorOneMinusSourceAlpha && solid(ones_)) {
+      b.solid = true;
+      solid_ = const_a ? want_.const_alpha : 1.0f;
+      b.on = false;
+      b.src = b.src_a = MTLBlendFactorOne;
+      b.dst = b.dst_a = MTLBlendFactorZero;
+      b.op = b.op_a = MTLBlendOperationAdd;
     }
     Pipeline *&p = pipelines_[pipeline_key(program_, b)];
     if (p) {
@@ -1357,7 +1461,7 @@ fragment float4 f(constant U &u [[buffer(0)]]) { return u.color; })";
   static uint64_t pipeline_key(const Program *prog, const Blend &b) {
     uint64_t key = prog->key;
     for (uint64_t v : {(uint64_t)b.on, (uint64_t)b.src, (uint64_t)b.dst, (uint64_t)b.op, (uint64_t)b.src_a, (uint64_t)b.dst_a,
-                       (uint64_t)b.op_a, (uint64_t)b.mask | (uint64_t)b.detailed << 8 | (uint64_t)b.flat << 9})
+                       (uint64_t)b.op_a, (uint64_t)b.mask | (uint64_t)b.detailed << 8 | (uint64_t)b.flat << 9 | (uint64_t)b.solid << 10})
       key = (key ^ v) * 0x100000001B3ull;
     return key;
   }
@@ -1405,6 +1509,7 @@ fragment float4 f(constant U &u [[buffer(0)]]) { return u.color; })";
       b.on = h.blend[0] & 1;
       b.detailed = h.blend[0] & 2;
       b.flat = h.blend[0] & 4;
+      b.solid = h.blend[0] & 8;
       b.src = (MTLBlendFactor)h.blend[1];
       b.dst = (MTLBlendFactor)h.blend[2];
       b.op = (MTLBlendOperation)h.blend[3];
@@ -1448,7 +1553,7 @@ fragment float4 f(constant U &u [[buffer(0)]]) { return u.color; })";
     const Recipe h = {kRecipe,
                       text ? (uint32_t)p->glsl_vs.size() : 0,
                       text ? (uint32_t)p->glsl_fs.size() : 0,
-                      {(uint32_t)b.on | (uint32_t)b.detailed << 1 | (uint32_t)b.flat << 2, (uint32_t)b.src, (uint32_t)b.dst,
+                      {(uint32_t)b.on | (uint32_t)b.detailed << 1 | (uint32_t)b.flat << 2 | (uint32_t)b.solid << 3, (uint32_t)b.src, (uint32_t)b.dst,
                        (uint32_t)b.op, (uint32_t)b.src_a, (uint32_t)b.dst_a, (uint32_t)b.op_a,
                        (uint32_t)b.mask},
                       p->key};
@@ -1491,7 +1596,7 @@ fragment float4 f(constant U &u [[buffer(0)]]) { return u.color; })";
     const auto t0 = Clock::now();
     MTLRenderPipelineDescriptor *d = [MTLRenderPipelineDescriptor new];
     d.vertexFunction = function(p->vs, @"vmain");
-    d.fragmentFunction = function(std::string(b.detailed ? "#define DETAILED\n" : "") + (b.flat ? "#define FLAT\n" : "") + p->fs, @"fmain");
+    d.fragmentFunction = function(std::string(b.detailed ? "#define DETAILED\n" : "") + (b.flat ? "#define FLAT\n" : "") + (b.solid ? "#define SOLID\n" : "") + p->fs, @"fmain");
     MTLRenderPipelineColorAttachmentDescriptor *c = d.colorAttachments[0];
     c.pixelFormat = kColor;
     c.writeMask = b.mask;

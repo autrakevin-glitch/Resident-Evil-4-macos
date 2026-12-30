@@ -101,32 +101,38 @@ struct In {
 #else
 #define texture(unit, uv) _tex[unit].sample(_smp[unit], uv, bias(_fu->bias[unit]))
 #endif
+#ifdef SOLID   // the GPU can leave out what is hidden only if nothing is discarded
+#define discard
+#else
 #define discard discard_fragment()
+#endif
 struct Program {
 constant FragmentU *_fu; array<texture2d<float>, 8> _tex; array<sampler, 8> _smp;
 #ifdef DETAILED   // a second version of the shader: even unused, this costs every other pixel a third of its time
 // detail.x: how much of a rounder and sharper enlargement (Catmull-Rom, its overshoot held back), detail.y: the relief that light from above
 // would show. Both come from the texture itself, and only where it is seen enlarged.
-float4 detailed(int unit, float2 uv) {
+float4 detailed(int unit, float2 uv) {   // colours in half: ample for eight bits, and half the work
   const float4 c = _tex[unit].sample(_smp[unit], uv, bias(_fu->bias[unit]));
   const float2 size = float2(_tex[unit].get_width(), _tex[unit].get_height()), dx = dfdx(uv), dy = dfdy(uv);
-  const float near = clamp(1.5 - max(length(dx * size), length(dy * size)), 0.0, 1.0);
-  if (near <= 0) return c;
-#define at(x, y) _tex[unit].sample(_smp[unit], float2(x, y), level(0)).rgb
-  const float2 q = uv * size, mid = floor(q - 0.5) + 0.5, f = q - mid;
-  const float2 w0 = f * (-0.5 + f * (1 - 0.5 * f)), w1 = 1 + f * f * (-2.5 + 1.5 * f), w2 = f * (0.5 + f * (2 - 1.5 * f)), w3 = f * f * (-0.5 + 0.5 * f), w = w1 + w2;
-  const float2 a = (mid - 1) / size, b = (mid + w2 / w) / size, d = (mid + 2) / size;
-  const float3 up = at(b.x, a.y), left = at(a.x, b.y), here = at(b.x, b.y), right = at(d.x, b.y), down = at(b.x, d.y);
-  const float sum = w.x * w0.y + w0.x * w.y + w.x * w.y + w3.x * w.y + w.x * w3.y;
-  const float3 fine = (up * w.x * w0.y + left * w0.x * w.y + here * w.x * w.y + right * w3.x * w.y + down * w.x * w3.y) / sum;
-  const float2 s = 1.0 / size;
-  const float3 r = at(uv.x + s.x, uv.y), l = at(uv.x - s.x, uv.y), g = at(uv.x, uv.y + s.y), h = at(uv.x, uv.y - s.y), luma = float3(0.3, 0.59, 0.11);
+  const float2 tx = dx * size, ty = dy * size;
+  const float wide = max(dot(tx, tx), dot(ty, ty));
+  if (wide >= 2.25) return c;
+  const half near = half(clamp(1.5 - sqrt(wide), 0.0, 1.0));
+#define at(x, y) half3(_tex[unit].sample(_smp[unit], float2(x, y), level(0)).rgb)
+  const float2 q = uv * size, mid = floor(q - 0.5) + 0.5, s = 1.0 / size;
+  const half2 f = half2(q - mid);
+  const half2 w0 = f * (-0.5h + f * (1.0h - 0.5h * f)), w1 = 1.0h + f * f * (-2.5h + 1.5h * f), w2 = f * (0.5h + f * (2.0h - 1.5h * f)), w3 = f * f * (-0.5h + 0.5h * f), w = w1 + w2;
+  const float2 a = (mid - 1) * s, b = (mid + float2(w2 / w)) * s, d = (mid + 2) * s;
+  const half3 here = at(b.x, b.y), k = half3(c.rgb);
+  const half up = w.x * w0.y, left = w0.x * w.y, center = w.x * w.y, right = w3.x * w.y, down = w.x * w3.y;
+  const half3 fine = (at(b.x, a.y) * up + at(a.x, b.y) * left + here * center + at(d.x, b.y) * right + at(b.x, d.y) * down) / (up + left + center + right + down);
+  const half3 r = at(uv.x + s.x, uv.y), l = at(uv.x - s.x, uv.y), g = at(uv.x, uv.y + s.y), h = at(uv.x, uv.y - s.y), luma = half3(0.3h, 0.59h, 0.11h);
 #undef at
-  const float2 slope = float2(dot(r - l, luma), dot(g - h, luma)), sky = normalize(dy + 1e-9);   // the picture's y goes down
-  const float3 low = min(min(min(r, l), min(g, h)), c.rgb), high = max(max(max(r, l), max(g, h)), c.rgb);
-  float3 to = clamp(mix(c.rgb, fine, _fu->detail.x) + (c.rgb - (r + l + g + h) * 0.25) * 0.35, low, high);
-  to *= 1 + clamp(dot(slope, sky) * _fu->detail.y, -0.25, 0.25);
-  return float4(clamp(mix(c.rgb, to, near), 0.0, 1.0), c.a);
+  const half2 slope = half2(dot(r - l, luma), dot(g - h, luma)), sky = half2(normalize(dy + 1e-9));   // the picture's y goes down
+  const half3 low = min(min(min(r, l), min(g, h)), k), high = max(max(max(r, l), max(g, h)), k);
+  half3 to = clamp(fine + (k - (r + l + g + h) * 0.25h) * 0.35h, low, high);
+  to *= 1.0h + clamp(dot(slope, sky) * half(_fu->detail.y), -0.25h, 0.25h);
+  return float4(float3(clamp(mix(k, to, near), 0.0h, 1.0h)), c.a);
 }
 #endif
 vec4 gl_FragCoord; vec4 FragColor; vec4 reg[4]; vec4 texel; vec4 ras;
@@ -144,6 +150,9 @@ fragment float4 fmain(In in [[stage_in]], constant FragmentU &fu [[buffer(0)]], 
   p.vTex0 = in.t0; p.vTex1 = in.t1; p.vTex2 = in.t2; p.vTex3 = in.t3;
   p.vTex4 = in.t4; p.vTex5 = in.t5; p.vTex6 = in.t6; p.vTex7 = in.t7;
   p.gl_main();
+#ifdef SOLID
+  p.FragColor.a = fu.detail.z;   // what the game wants to find there
+#endif
   return p.FragColor;
 }
 )";

@@ -19,7 +19,8 @@
 //     transformes ou calcules par le CPU (peaux de Leon et des ennemis), la projection (zoom de la visee) ;
 //   - les lumieres, deplacees comme la camera s'est deplacee (pas melangees en ligne droite : elles
 //     nageaient) ;
-//   - toute l'image est refusee quand elle n'est pas fiable : moins de la moitie des dessins retrouves, ou
+//   - toute l'image est refusee quand elle n'est pas fiable : moins de la moitie des dessins retrouves (unless the camera movement is
+//     certain and places the new ones), ou
 //     plus de 30 % tournes de plus de 20 degres (coupure de camera), ou rien en 3D.
 // Le rendu repart de l'etat d'avant l'image (g_gxregs sauvegarde puis restaure) : redessiner B depuis l'etat
 // de sa propre fin donnait a ses premiers dessins les valeurs de ses derniers.
@@ -388,9 +389,14 @@ bool inverse3(const float* n, float inv[3][3]) {
 
 // Resultat de l'appariement : l'image est-elle fiable ?
 struct Verdict {
-    unsigned draws = 0, matched = 0, turned = 0;
+    unsigned draws = 0, matched = 0, turned = 0, filled = 0;   // filled: new draws moved with the camera
     bool flat_sure = false;   // the interface is paired
-    bool ok() const { return draws > 0 && matched * 2 >= draws && turned * 10 <= matched * 3; }
+    bool cam_sure = false;    // the camera moved a little, and most fixed draws agree on how
+    // Turning quickly near a corner, more than half of the draws can be new. They still have their place in A when the camera movement is known:
+    // refusing the picture then showed the one before for twice as long, in every fast turn. NJ_FI_FILL=0: refused.
+    bool ok() const {
+        return draws > 0 && turned * 10 <= matched * 3 && (matched * 2 >= draws || (cam_sure && (matched + filled) * 4 >= draws * 3));
+    }
 };
 
 // Signature -> number, in one flat table: a busy scene has 16 000 draws, and one heap node per draw (unordered_map of
@@ -514,8 +520,8 @@ constexpr int kNoMatch = -1, kOldRule = -2;
 
 // pair[j] : index in s_info_a for s_info_b[j], kNoMatch, or kOldRule (leave it to the loop below).
 // cam_out / have_cam: the camera movement from A to B, when it could be estimated.
-std::vector<int> pair_instances(const Groups& G, float cam_out[12], bool& have_cam) {
-    have_cam = false;
+std::vector<int> pair_instances(const Groups& G, float cam_out[12], bool& have_cam, bool& cam_sure) {
+    have_cam = cam_sure = false;
     std::vector<int> pair(s_info_b.size(), kOldRule);
     static const bool off = [] {
         const char* e = NJ_ENV("NJ_FI_MATCH");
@@ -576,6 +582,13 @@ std::vector<int> pair_instances(const Groups& G, float cam_out[12], bool& have_c
         return pair;
     std::memcpy(cam_out, cam, sizeof cam);
     have_cam = true;
+    static const bool fill = [] {
+        const char* e = NJ_ENV("NJ_FI_FILL");
+        return !(e && e[0] == '0');
+    }();
+    const float still[3] = {0.0f, 0.0f, 0.0f}, moved[3] = {cam[3], cam[7], cam[11]};
+    static const float same[12] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0};
+    cam_sure = fill && uniq.size() >= 20 && best_score * 2 >= (uniq.size() + check - 1) / check && rot_close(cam, same) && dist3(moved, still) < kJump;
     std::vector<uint8_t> used(s_info_a.size(), 0);
     std::vector<uint32_t> first(G.start);   // members before this one are all used
     // Pass 0: instances exactly where the camera movement puts them. Pass 1: the rest (moving ones), nearest first.
@@ -704,9 +717,10 @@ Verdict build_slots() {
     std::vector<Ref> refs;   // dessins apparies avec matrice : repere du mouvement de la camera pour les lumieres
     float cam[12], cam_inv[3][3];
     bool have_cam = false;
-    std::vector<int> paired = pair_instances(G, cam, have_cam);
+    std::vector<int> paired = pair_instances(G, cam, have_cam, v.cam_sure);
     const bool flat_sure = v.flat_sure = pair_flat(paired);
     have_cam = have_cam && inverse3(cam, cam_inv);
+    v.cam_sure = v.cam_sure && have_cam;
     // A rigid draw without a usable partner (new on screen, state changed, crossed instance) must not stay at B while
     // the rest of the picture is halfway: that opens gaps in doors and walls for one picture. Its place in A is B seen
     // by the previous camera. NJ_FI_CAM=0: left at B.
@@ -734,6 +748,7 @@ Verdict build_slots() {
         std::memcpy(s.orig_pos, c.xf_pos, sizeof s.orig_pos);
         std::memcpy(s.orig_nrm, c.xf_nrm, sizeof s.orig_nrm);
         s_mtx.push_back(s);
+        ++v.filled;
     };
     for (int i : paired)
         if (i >= 0)
@@ -1060,7 +1075,7 @@ void interp_new_frame(std::vector<GxOp>& frame, FrameRenderer* r, double parse_s
         const Verdict v = build_slots();
         static const bool log = NJ_ENV("NJ_FI_LOG") != nullptr;
         if (log)
-            NJ_LOG << "[FI] draws=" << v.draws << " matched=" << v.matched << " turned=" << v.turned << " mixed=" << s_mtx.size() << '+'
+            NJ_LOG << "[FI] draws=" << v.draws << " matched=" << v.matched << " turned=" << v.turned << " filled=" << v.filled << (v.cam_sure ? " camera" : " ?") << (v.ok() ? "" : " REFUSED") << " mixed=" << s_mtx.size() << '+'
                    << s_vtx.size() << " interface="
                    << std::count_if(s_info_b.begin(), s_info_b.end(), [](const DrawInfo& d) { return d.flat; })
                    << (v.flat_sure ? " moves" : " as drawn") << std::endl;

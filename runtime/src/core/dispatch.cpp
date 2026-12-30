@@ -37,6 +37,8 @@ void nj_wii_getPitch(nj::runtime::GuestCpu&, NjGuestFn);
 void nj_dvd_CompareDiskID(nj::runtime::GuestCpu&, NjGuestFn);
 void nj_wii_drawLaserSight(nj::runtime::GuestCpu&, NjGuestFn);
 void nj_side_move(nj::runtime::GuestCpu&, NjGuestFn);
+void nj_side_cloth(nj::runtime::GuestCpu&, NjGuestFn);
+void nj_side_hips(nj::runtime::GuestCpu&, NjGuestFn);
 void nj_wii_PlWepHitCheck2(nj::runtime::GuestCpu&, NjGuestFn);
 
 namespace nj::runtime {
@@ -144,6 +146,8 @@ inline UsaWrap usa_wrap(uint32_t a) {
         case 0x8003E170u: return &::nj_wii_drawLaserSight;
         case 0x80142FE8u: return &::nj_wii_PlWepHitCheck2;
         case 0x800512ACu: return &::nj_side_move;   // pl_R0_Move
+        case 0x8013FBA4u: return &::nj_side_hips;   // cPlayer::moveMatCalcBefore
+        case 0x80045F30u: return &::nj_side_cloth;  // cPlLeon::moveCloth
         default: return nullptr;
     }
 }

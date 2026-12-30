@@ -47,6 +47,7 @@ class Config {
   int input_mode = 6;        // 2 manette, 3-4 manette + pointeur, 6 clavier-souris, 7 tactile
   int mouse_look = 1;               // mouse while not aiming: 0 nothing, 1 looks around (C stick), 2 turns Leon
   bool side_steps = false;          // left and right walk sideways, Leon faces where the camera looks (input/side_steps.h)
+  bool remaster_animations = false; // with the side steps: our own standing and walking (input/remaster.h)
   bool mouse_invert_y = false;
   float camera_sensitivity = 1.0f;  // mouse while not aiming
   float mouse_sensitivity = 1.0f;

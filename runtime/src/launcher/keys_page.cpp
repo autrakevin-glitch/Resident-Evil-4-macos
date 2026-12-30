@@ -140,6 +140,17 @@ rm::Category category() {
         o.on_change = [](int v) { Config::get().side_steps = v == 1; };
         c.options.push_back(o);
     }
+    if (cf.side_steps) {
+        static const char *const names[] = {N_("Original"), N_("Remaster (test)")};
+        static const int values[] = {0, 1};
+        static int animations = 0;
+        animations = cf.remaster_animations ? 1 : 0;
+        rm::Option o;
+        o.label = "Animations"; o.kind = rm::Kind::Choice; o.value = &animations; o.names = names; o.values = values; o.n = 2;
+        o.hint = "Remaster: new standing and walking, with the pistol. Running, aiming and other weapons are still the original ones.";
+        o.on_change = [](int v) { Config::get().remaster_animations = v == 1; };
+        c.options.push_back(o);
+    }
     title("Mouse");
     auto slider = [&](const char *label, int *v, const char *hint, void (*fn)(int), int lo) {
         rm::Option o;

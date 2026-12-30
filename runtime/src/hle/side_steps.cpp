@@ -7,6 +7,7 @@
 #include "input/input_source.h"
 #include "input/mouse_turn.h"
 #include "input/re4_context.h"
+#include "input/remaster.h"
 #include "runtime/config.h"
 #include "runtime/cpu_context.h"
 #include "runtime/env.h"
@@ -49,6 +50,10 @@ float s_chest = 0;         // and the chest
 float s_feet = 0;          // 0: the feet as the game puts them; 1: their stride is sent where he walks
 float s_way_x = 0, s_way_y = 0;   // where the walk of the game is sent: right, forward, for the turned animation
 float s_toes = 0;          // the feet point there
+bool s_due = false;        // his routine has run: the picture has to be settled
+int s_routine = 0;
+bool s_walks = false;
+float s_legs_to = 0, s_chest_to = 0;
 int s_reads = 0;           // readings of the pad since his own routines last ran
 float s_px = 0, s_pz = 0;  // where he was at the previous picture
 float s_lead = 0;          // the camera is ahead by that much, to the left
@@ -173,13 +178,48 @@ void straighten() {
     s_feet = std::max(0.0f, s_feet - 0.34f);
 }
 
+// Once in a picture, when he has moved and before his bones are placed. Not at the end of his routine: the game may change threads in the
+// middle of it, and what follows the call is then never reached.
+void settle(MMU& m, uint32_t pl) {
+    s_due = false;
+    s_reads = 0;
+    const int after = m.read8(pl + kRoutine + 1);
+    remaster::picture(m, pl, s_took && (after <= 2 || after == 4));
+    if (remaster::active()) {   // it has steps of its own for every direction
+        s_legs_to = s_chest_to = 0;
+        s_feet = std::max(0.0f, s_feet - 0.45f);
+    }
+    if (s_routine > 5) straighten();   // he takes aim: the arms point where the back does
+    s_legs += std::clamp((s_legs_to - s_legs) * 0.3f, -0.22f, 0.22f);
+    if (s_legs_to == 0 && std::fabs(s_legs) < 0.02f) s_legs = 0;
+    s_chest += (s_chest_to - s_chest) * 0.2f;
+    if (s_chest_to == 0 && std::fabs(s_chest) < 0.01f) s_chest = 0;
+    s_feet = std::clamp(s_feet + (s_walks ? 0.25f : -0.2f), 0.0f, 1.0f);
+    // The camera follows four pictures behind (CamSmth, 0.8). Behind him one does not see it; sideways he would run out of the picture, so
+    // it is sent ahead by most of that. By what he really walked: against a wall it stays.
+    const float px = m.read_f32(pl + kPos), pz = m.read_f32(pl + kPos + 8), rot = m.read_f32(pl + kRotY);
+    const float left = std::clamp((px - s_px) * std::cos(rot) - (pz - s_pz) * std::sin(rot), -200.0f, 200.0f);
+    s_px = px;
+    s_pz = pz;
+    s_lead = s_walks ? s_lead + (left * 2.7f - s_lead) * 0.5f : 0.0f;
+    if (s_lead != 0) m.write_f32(kCamOffset, s_lead);
+    static const bool log = NJ_ENV("NJ_SIDE_LOG") != nullptr;
+    if (log) {
+        NJ_LOG << "[SIDE] routine=" << s_routine << " ask=" << s_x << ',' << s_y << " pos=" << m.read_f32(pl + 0x94) << ',' << m.read_f32(pl + 0x98)
+               << ',' << m.read_f32(pl + 0x9C) << " rot=" << m.read_f32(pl + 0xA4) << " legs=" << s_legs << " lead=" << s_lead << std::endl;
+    }
+}
+
 }  // namespace
 
 bool enabled() { return Config::get().side_steps; }
 
 void pad_read(GuestCpu& cpu, input::PadState& p) {
     MMU& m = cpu.mmu;
-    if (++s_reads > 4) straighten();
+    if (++s_reads > 4) {
+        straighten();
+        remaster::lost();
+    }
     s_x = s_y = 0;
     s_took = false;
     if (!enabled()) return;
@@ -226,7 +266,7 @@ void nj_side_move(nj::runtime::GuestCpu& cpu, void (*orig)(nj::runtime::GuestCpu
     using namespace nj::runtime::side_steps;
     auto& m = cpu.mmu;
     const uint32_t pl = cpu.gpr[3];
-    if (!heap_ptr(pl) || pl != m.read32(kPPL) || (!s_took && s_legs == 0 && s_chest == 0 && s_feet == 0)) return orig(cpu);
+    if (!heap_ptr(pl) || pl != m.read32(kPPL)) return orig(cpu);
 
     const int routine = m.read8(pl + kRoutine + 1);
     const bool walks = s_took && (s_x != 0 || s_y != 0) && routine >= 1 && routine <= 3;
@@ -265,28 +305,12 @@ void nj_side_move(nj::runtime::GuestCpu& cpu, void (*orig)(nj::runtime::GuestCpu
         s_way_x = routine == 2 ? -s_vx : s_vx;
         s_way_y = routine == 2 ? -s_vy : s_vy;
     }
+    s_due = true;
+    s_routine = routine;
+    s_walks = walks;
+    s_legs_to = legs;
+    s_chest_to = chest;
     orig(cpu);
-
-    s_reads = 0;
-    if (routine > 5) straighten();   // he takes aim: the arms point where the back does
-    s_legs += std::clamp((legs - s_legs) * 0.3f, -0.22f, 0.22f);
-    if (legs == 0 && std::fabs(s_legs) < 0.02f) s_legs = 0;
-    s_chest += (chest - s_chest) * 0.2f;
-    if (chest == 0 && std::fabs(s_chest) < 0.01f) s_chest = 0;
-    s_feet = std::clamp(s_feet + (walks ? 0.25f : -0.2f), 0.0f, 1.0f);
-    // The camera follows four pictures behind (CamSmth, 0.8). Behind him one does not see it; sideways he would run out of the picture, so
-    // it is sent ahead by most of that. By what he really walked: against a wall it stays.
-    const float px = m.read_f32(pl + kPos), pz = m.read_f32(pl + kPos + 8), rot = m.read_f32(pl + kRotY);
-    const float left = std::clamp((px - s_px) * std::cos(rot) - (pz - s_pz) * std::sin(rot), -200.0f, 200.0f);
-    s_px = px;
-    s_pz = pz;
-    s_lead = walks ? s_lead + (left * 2.7f - s_lead) * 0.5f : 0.0f;
-    if (s_lead != 0) m.write_f32(kCamOffset, s_lead);
-    static const bool log = NJ_ENV("NJ_SIDE_LOG") != nullptr;
-    if (log) {
-        NJ_LOG << "[SIDE] routine=" << routine << " ask=" << s_x << ',' << s_y << " pos=" << m.read_f32(pl + 0x94) << ',' << m.read_f32(pl + 0x98)
-               << ',' << m.read_f32(pl + 0x9C) << " rot=" << m.read_f32(pl + 0xA4) << " legs=" << s_legs << " lead=" << s_lead << std::endl;
-    }
 }
 
 // cPlayer::moveMatCalcBefore: the matrices of the parts are made right after. The turn of a part is used once and forgotten, and some
@@ -296,8 +320,11 @@ void nj_side_hips(nj::runtime::GuestCpu& cpu, void (*orig)(nj::runtime::GuestCpu
     using namespace nj::runtime::side_steps;
     auto& m = cpu.mmu;
     const uint32_t pl = cpu.gpr[3];
-    orig(cpu);
-    if ((s_legs == 0 && s_chest == 0) || !heap_ptr(pl) || pl != m.read32(kPPL)) return;
+    orig(cpu);   // empty in the game
+    if (!heap_ptr(pl) || pl != m.read32(kPPL)) return;
+    if (s_due) settle(m, pl);
+    remaster::put(m, pl);
+    if (s_legs == 0 && s_chest == 0) return;
     // The hips with the legs, two bones for the back, the neck; each one carries the next. What the game asked for the back is kept.
     const float back = (s_chest - s_legs) * 0.5f;
     const float turn[4] = {s_legs, back, back, s_legs * kLook - s_chest};

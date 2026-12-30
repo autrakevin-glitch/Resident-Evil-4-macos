@@ -1635,6 +1635,8 @@ struct Entry {
     uint64_t dkey = 0;     // cle sous laquelle l'entree est rangee
     uint32_t serial = 0;   // numero unique, jamais reutilise
     uint32_t slot = 0;     // case de `slots` (serial & 0xFFFF)
+    mutable std::atomic<uint32_t> used{0};   // `clock` a la derniere utilisation
+    uint32_t made = 0;                       // et a la creation
 };
 static std::unordered_map<uint64_t, std::shared_ptr<const Entry>> map;
 static NjSharedMutex mtx;
@@ -1645,11 +1647,38 @@ static std::atomic<uint64_t> hits{0}, misses{0}, stale{0};
 static constexpr uint32_t kSlots = 1u << 16;
 static std::atomic<const Entry*> slots[kSlots];
 static uint32_t next_serial = 1;   // sous mtx exclusif
+static std::atomic<uint32_t> clock{1};   // dixiemes de seconde, avance entre deux lots
 static std::vector<std::shared_ptr<const Entry>> retired_cur, retired_prev;   // sous mtx exclusif
 static void retire(std::shared_ptr<const Entry> e) {   // sous mtx exclusif
     const Entry* p = e.get();
     slots[p->slot].compare_exchange_strong(p, nullptr, std::memory_order_release);
     retired_cur.push_back(std::move(e));
+}
+// The bent shapes of the characters are new in every picture and fill the cache in two or three seconds. It was then emptied at once, and all
+// of the room decoded again in one picture (15 ms on an M1, a picture lost). Now a few places are looked at after each batch, and only what
+// was used once (0.3 s) or not for a while (3 s) goes. NJ_DCSWEEP=0: as before.
+static void sweep() {   // sous mtx exclusif
+    static const bool on = [] { const char* e = NJ_ENV("NJ_DCSWEEP"); return !(e && e[0] == '0'); }();
+    static size_t at = 0;
+    static std::chrono::steady_clock::time_point last;
+    static std::vector<uint64_t> gone;
+    const auto now = std::chrono::steady_clock::now();
+    if (!on || map.size() < 12000 || now - last < std::chrono::milliseconds(4)) return;   // several batches in a picture
+    last = now;
+    const uint32_t t = clock.load(std::memory_order_relaxed);
+    const size_t places = map.bucket_count();
+    gone.clear();
+    for (size_t k = 0; k < 2048 && k < places; ++k) {
+        if (at >= places) at = 0;
+        for (auto it = map.begin(at), end = map.end(at); it != end; ++it)
+            if (const uint32_t u = it->second->used.load(std::memory_order_relaxed); t - u > (u == it->second->made ? 3u : 30u)) gone.push_back(it->first);
+        ++at;
+    }
+    for (const uint64_t k : gone) {
+        const auto it = map.find(k);
+        retire(std::move(it->second));
+        map.erase(it);
+    }
 }
 static bool ref_on() {
     static const bool v = NJ_ENV("NJ_NODCREF") == nullptr && !(nj::runtime::gfx::g_compat_mask & 8);
@@ -1800,6 +1829,9 @@ void DecodeEpochAdvance() {
     std::unique_lock<NjSharedMutex> lk(deccache::mtx);
     deccache::retired_prev.clear();   // retirees avant le lot qui vient de finir : plus personne ne les tient
     deccache::retired_prev.swap(deccache::retired_cur);
+    deccache::clock.store((uint32_t)(std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count() / 100),
+                          std::memory_order_relaxed);
+    deccache::sweep();
 }
 
 // ---------------------------------------------------------------- chargeur rapide (plan rendu natif, E1)
@@ -2494,6 +2526,8 @@ void DecodeDraw(GxOp& c) {
                     }
                     c.shared_vertices = en->verts;
                     c.geom_hash = en->geom_hash;
+                    if (const uint32_t t = deccache::clock.load(std::memory_order_relaxed); en->used.load(std::memory_order_relaxed) != t)
+                        en->used.store(t, std::memory_order_relaxed);
                     deccache::hits.store(deccache::hits.load(std::memory_order_relaxed) + 1, std::memory_order_relaxed);
                     return;
                 }
@@ -2509,6 +2543,7 @@ void DecodeDraw(GxOp& c) {
             if (still_valid(*e)) {
                 c.shared_vertices = e->verts;
                 c.geom_hash = e->geom_hash;
+                e->used.store(deccache::clock.load(std::memory_order_relaxed), std::memory_order_relaxed);
                 ++deccache::hits;
                 if (deccache::ref_on())
                     r.dc_ref.v.store(((uint64_t)e->serial << 16) | e->slot, std::memory_order_relaxed);
@@ -2732,11 +2767,13 @@ void DecodeDraw(GxOp& c) {
         e->verts = std::make_shared<const std::vector<GxVertex>>(c.vertices);
         e->geom_hash = c.geom_hash;
         std::unique_lock<NjSharedMutex> lk(deccache::mtx);
-        if (deccache::map.size() > 40000) {
+        if (deccache::map.size() > 60000) {
             for (auto& kv : deccache::map) deccache::retire(std::move(kv.second));
             deccache::map.clear();
         }
         e->dkey = dkey;
+        e->made = deccache::clock.load(std::memory_order_relaxed);
+        e->used.store(e->made, std::memory_order_relaxed);
         e->serial = deccache::next_serial++;
         e->slot = e->serial & 0xFFFF;
         const deccache::Entry* raw_e = e.get();

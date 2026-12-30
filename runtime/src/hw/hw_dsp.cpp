@@ -141,7 +141,10 @@ void aram_dma() {
       else std::memcpy(g_guest_mem->mem2.data() + a, g_guest_mem->mem1.data() + m, len);
     }
   }
-  Timers::get().after((uint64_t)n / 2 + 64, [](GuestCpu &, uint64_t) {
+  // The game stands still in a loop while a big piece comes from the audio memory (81 MB/s on the console: 60 ms for a voice or an effect
+  // in the middle of a fight). The bytes are already there: the end is told eight times sooner. NJ_SLOWLOAD=1: as the console.
+  static const bool slow = NJ_ENV("NJ_SLOWLOAD") != nullptr;
+  Timers::get().after((uint64_t)n / (slow ? 2 : 16) + 64, [](GuestCpu &, uint64_t) {
     aram_count = 0;
     csr |= kAramDone;
     sync_line();

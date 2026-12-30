@@ -72,7 +72,8 @@ void update_line() {
 // Pourquoi une duree : RE4 (snd_str2.cpp) appelle DVDReadAsyncPrio puis pose str->dvd_busy = 1.
 // Une fin de lecture servie avant l'instruction suivante remettait dvd_busy a 0 trop tot, le flux
 // audio se croyait en lecture pour toujours et la reinitialisation (Exit?, GAME RESET) l'attendait
-// sans fin. 1 ms d'acces plus 12 Mo/s (quatre fois la console, pour des chargements courts).
+// sans fin. 1 ms d'acces plus 96 Mo/s. A 12 Mo/s (quatre fois la console), une lecture attendue en pleine partie (un evenement qui commence)
+// arretait l'image pres de 100 ms. NJ_SLOWLOAD=1 : 12 Mo/s, et la memoire audio a la vitesse de la console (hw_dsp.cpp).
 void start_read() {
   auto &disc = DiscView::get();
   if (!disc.valid()) disc.init(Config::get().game_dir);
@@ -97,7 +98,8 @@ void start_read() {
   if (read_end) di_note('X', (uint32_t)offset, n);
   di_note('R', (uint32_t)offset, n);
   di_reads_started.fetch_add(1, std::memory_order_relaxed);
-  read_end = Timers::get().after(40500 + (uint64_t)n * 27 / 8, [](GuestCpu &, uint64_t late) {
+  static const bool slow = NJ_ENV("NJ_SLOWLOAD") != nullptr;
+  read_end = Timers::get().after(40500 + (uint64_t)n * 27 / (slow ? 8 : 64), [](GuestCpu &, uint64_t late) {
     di_note('D', (uint32_t)(late / 40), 0);   // retard du declenchement, en ~microsecondes
     di_reads_done.fetch_add(1, std::memory_order_relaxed);
     read_end = 0;

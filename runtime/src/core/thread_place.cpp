@@ -297,6 +297,17 @@ void thread_started(const char *name) {
         return !(e && e[0] == '0');
     }();
     if (qos_on) {
+        // The three that make a picture, with a priority that does not go down as they work: what Apple advises for games. The
+        // normal one loses ground to a screen recording or to any other busy program. NJ_FIRM=0: as before.
+        static const bool firm = [] {
+            const char *e = NJ_ENV("NJ_FIRM");
+            return !(e && e[0] == '0');
+        }();
+        if (firm && (jeu || lecture || !std::strcmp(name, "hote"_g))) {
+            sched_param p{};
+            p.sched_priority = 45;
+            if (pthread_setschedparam(pthread_self(), SCHED_RR, &p) == 0) return;
+        }
         if (jeu || lecture) pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0);
         else if (!std::strcmp(name, "decodage"_g)) pthread_set_qos_class_self_np(QOS_CLASS_USER_INITIATED, 0);
         else if (!std::strcmp(name, "nettoyage"_g) || !std::strcmp(name, "texhd"_g))

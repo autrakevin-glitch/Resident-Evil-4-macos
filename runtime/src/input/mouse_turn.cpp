@@ -149,7 +149,7 @@ void game_state_watch() {
 bool mouse_turn_enabled() {
     // F10 "Mouse while not aiming" ; NJ_MOUSETURN le force pour les essais.
     static const bool forced = NJ_ENV("NJ_MOUSETURN") != nullptr, off = NJ_ENV("NJ_NOMOUSETURN") != nullptr;
-    const bool on = forced || (nj::runtime::Config::get().mouse_look == 2 && !off);
+    const bool on = forced || ((nj::runtime::Config::get().mouse_look == 2 || nj::runtime::Config::get().side_steps) && !off);
     return on;
 }
 
@@ -164,8 +164,10 @@ void mouse_turn_apply(int dx, bool aiming, bool allowed) {
         g_points.fetch_add(dx, std::memory_order_relaxed);
 }
 
+static float left = 0.0f;   // what is still to be turned
+void mouse_turn_by(float angle) { left += angle; }
+
 void mouse_turn_read(MMU& mmu) {
-    static float left = 0.0f;   // what is still to be turned
     left -= (float) g_points.exchange(0, std::memory_order_relaxed) * sensitivity() / kPointsPerRadian;
     const uint32_t pl = mmu.read32(kPlayerPtr);
     // Only the routines where the player walks around: standing, walking, stepping back, running, turning.

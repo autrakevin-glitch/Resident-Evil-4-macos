@@ -128,6 +128,18 @@ rm::Category category() {
     g_inv = cf.mouse_invert_y;
     g_look = cf.mouse_look;
 
+    title("Left and right");
+    {
+        static const char *const names[] = {N_("Turn Leon (original)"), N_("Side steps (like the remake)")};
+        static const int values[] = {0, 1};
+        static int side = 0;
+        side = cf.side_steps ? 1 : 0;
+        rm::Option o;
+        o.label = "Movement"; o.kind = rm::Kind::Choice; o.value = &side; o.names = names; o.values = values; o.n = 2;
+        o.hint = "Side steps: Leon walks sideways and looks where the camera looks; the mouse or the right stick turns both.";
+        o.on_change = [](int v) { Config::get().side_steps = v == 1; };
+        c.options.push_back(o);
+    }
     title("Mouse");
     auto slider = [&](const char *label, int *v, const char *hint, void (*fn)(int), int lo) {
         rm::Option o;

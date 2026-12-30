@@ -339,7 +339,7 @@ void save_config(SDL_Window *window) {
         std::snprintf(a, sizeof a, "%.2f", cf.mouse_sensitivity);
         std::snprintf(b, sizeof b, "%.2f", cf.camera_sensitivity);
         write_section("[input]", {{"mouse_sensitivity", a}, {"camera_sensitivity", b}, {"mouse_invert_y", cf.mouse_invert_y ? "true" : "false"},
-                                  {"mouse_look", std::to_string(cf.mouse_look)}});
+                                  {"mouse_look", std::to_string(cf.mouse_look)}, {"side_steps", cf.side_steps ? "true" : "false"}});
     }
     {
         const auto &cf = Config::get();

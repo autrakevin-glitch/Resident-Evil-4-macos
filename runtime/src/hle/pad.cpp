@@ -5,6 +5,7 @@
 #include "input/mouse_events.h"
 #include "input/keymap_state.h"
 #include "input/mouse_turn.h"
+#include "input/side_steps.h"
 #include "runtime/env.h"
 #include "runtime/gfx_settings.h"
 #include "runtime/dev_tour.h"
@@ -310,6 +311,7 @@ void PADRead(GuestCpu& ctx) {
     }
     PadState state = InputHub::get().pad(0);
     nj::dev::pad_hook(ctx, state);   // enregistreur / rejoueur d'entrees (NJ_DEVTOOLS, sinon vide)
+    nj::runtime::side_steps::pad_read(ctx, state);
     apply_layout(ctx, state);
     sync_game_options(ctx, state);
     nj::runtime::input::mouse_turn_read(ctx.mmu);

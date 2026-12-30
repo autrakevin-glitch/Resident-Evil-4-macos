@@ -28,6 +28,9 @@ void mouse_turn_apply(int dx, bool aiming, bool allowed);
 // Called when the game reads its pad, on its own thread: turns the player, and the camera behind him, by what the mouse moved.
 void mouse_turn_read(MMU& mmu);
 
+// Game's thread, before mouse_turn_read: turns him by this much more (radians, left is positive).
+void mouse_turn_by(float angle);
+
 bool mouse_turn_enabled();
 
 // Le jeu dessine-t-il une vraie scene (et non la facade) ?

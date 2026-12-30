@@ -371,7 +371,7 @@ void KbmSource::poll(PadState pads[4]) {
             const float dt = std::min(0.1f, (float)(t - before) / 1000.0f);
             before = t;
             const bool free_look = sit.ctx == CtxScene && !aiming && tl != 255;
-            if (!free_look || (conf.mouse_look != 1 && !sit.binoculars)) {
+            if (!free_look || (conf.mouse_look != 1 && !conf.side_steps && !sit.binoculars)) {
                 lx = ly = 0.0f;
             } else {
                 // The whole range of the view takes 950 points of mouse movement at speed 100: 3 cm with a mouse of 800 DPI.
@@ -387,6 +387,7 @@ void KbmSource::poll(PadState pads[4]) {
                 if (sit.binoculars) {
                     if (lx != 0.0f || ly != 0.0f) { sx = lx; sy = ly; }
                 } else {
+                    if (conf.side_steps) lx = 0.0f;   // sideways the mouse turns Leon (mouse_turn.cpp)
                     if (cx == 0.0f) cx = camera_stick(lx);
                     if (cy == 0.0f) cy = camera_stick(ly);
                 }

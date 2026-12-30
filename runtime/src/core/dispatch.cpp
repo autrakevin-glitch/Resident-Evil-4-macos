@@ -40,6 +40,7 @@ void nj_side_move(nj::runtime::GuestCpu&, NjGuestFn);
 void nj_side_cloth(nj::runtime::GuestCpu&, NjGuestFn);
 void nj_side_hips(nj::runtime::GuestCpu&, NjGuestFn);
 void nj_wii_PlWepHitCheck2(nj::runtime::GuestCpu&, NjGuestFn);
+void nj_camera_projection(nj::runtime::GuestCpu&, NjGuestFn);
 
 namespace nj::runtime {
 bool interpret_single(GuestCpu& ctx);   // hle/fallback_cpu.cpp
@@ -148,6 +149,7 @@ inline UsaWrap usa_wrap(uint32_t a) {
         case 0x800512ACu: return &::nj_side_move;   // pl_R0_Move
         case 0x8013FBA4u: return &::nj_side_hips;   // cPlayer::moveMatCalcBefore
         case 0x80045F30u: return &::nj_side_cloth;  // cPlLeon::moveCloth
+        case 0x80073BFCu: return &::nj_camera_projection;   // C_MTXPerspective
         default: return nullptr;
     }
 }
@@ -159,7 +161,7 @@ inline void run_at(GuestCpu& ctx) {
     g_usa_skip = 0;
     if (const UsaWrap w = usa_skip ? nullptr : usa_wrap(target); w && game_version() == GameVersion::Usa) {
         static int logged = 0;
-        if (logged < 12) { ++logged; std::fprintf(stderr, "[HOOK_AIM] %08X\n", target); }
+        if (logged < 12 && target != 0x80073BFCu) { ++logged; std::fprintf(stderr, "[HOOK_AIM] %08X\n", target); }
         const uint32_t lr = ctx.lr;
         w(ctx, &usa_orig);
         ctx.lr = lr;

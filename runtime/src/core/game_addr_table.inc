@@ -1,4 +1,5 @@
 // genere par tools/re4/gen_addr_table.py : debug, USA, Europe
+    {0x80003CC0u, 0x80003BF4u, 0x00000000u},  // cameraHitCheck (eur : inconnue)
     {0x8001A614u, 0x80018844u, 0x80018C08u},  // ItemClear
     {0x8001AA94u, 0x80018CC4u, 0x80019044u},  // SetChar
     {0x80043E5Cu, 0x8003E170u, 0x8003EA00u},  // drawLaserSight

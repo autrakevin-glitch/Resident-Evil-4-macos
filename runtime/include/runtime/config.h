@@ -59,6 +59,8 @@ class Config {
   int crosshair_size = 100;    // %
   int crosshair_color = 0;     // 0 white, 1 green, 2 cyan, 3 yellow, 4 red
   int crosshair_opacity = 90;  // %
+  int crosshair_sway = 2;      // the hand while aiming: 0 still, 1 low, 2 normal, 3 high
+  bool crosshair_notice = false;   // the notice about its camera has been answered
 
   // visee Wii ([wii_aiming], reprise de wii_aiming.ini du mod UHD)
   float wii_sensitivity = 1.0f;    // vitesse du curseur

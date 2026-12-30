@@ -220,6 +220,8 @@ void Config::load(const std::string &path) {
   within("size", crosshair_size, 50, 200);
   within("color", crosshair_color, 0, 4);
   within("opacity", crosshair_opacity, 20, 100);
+  within("sway", crosshair_sway, 0, 3);
+  if (auto v = ch["notice"].value<bool>()) crosshair_notice = *v;
 
   auto wa = t["wii_aiming"];
   if (auto v = wa["sensitivity"].value<double>(); v && *v > 0) wii_sensitivity = (float)*v;

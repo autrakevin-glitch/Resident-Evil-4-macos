@@ -5,6 +5,7 @@
 #include <cmath>
 #include <mutex>
 
+#include "input/shoulder_camera.h"
 #include "input/wii_pointer.h"
 #include "runtime/config.h"
 #include "runtime/env.h"
@@ -75,6 +76,7 @@ void pad_read(GuestCpu& cpu) {
     s_obj = 0;
     s_wants_at = false;
     View out;
+    shoulder::hand_step(cpu);
     if (enabled()) {
         MMU& m = cpu.mmu;
         const uint32_t g = m.read32(kPG), pl = m.read32(kPPL);
@@ -111,6 +113,14 @@ void pad_read(GuestCpu& cpu) {
             out.on = shown && !s_scope && m.read8(g + pg(0x4FB8)) != 1;   // 1: Ashley is played, she has no weapon
             out.x = cx + (s_x - cx) * k;
             out.y = cy + (s_y - cy) * k;
+            if (shoulder::enabled()) {   // its own camera: one place for it, and nothing to show where the game has another camera
+                if (shoulder::active()) {
+                    shoulder::crosshair_at(out.x, out.y);
+                    out.on = m.read8(g + pg(0x4FB8)) != 1 && (!aim_only || aiming);
+                } else if (!aiming) {
+                    out.on = false;
+                }
+            }
             static const bool log = NJ_ENV("NJ_CROSSHAIR_LOG") != nullptr;
             if (log && aiming)
                 NJ_LOG << "[CROSSHAIR] fresh=" << fresh << " mix=" << s_mix << " at=" << s_x << ',' << s_y << " enemy=" << out.enemy

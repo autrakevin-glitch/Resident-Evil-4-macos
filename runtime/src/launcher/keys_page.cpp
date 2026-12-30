@@ -9,6 +9,7 @@
 
 #include "i18n.h"
 #include "input/bindings.h"
+#include "input/shoulder_camera.h"
 #include "runtime/config.h"
 
 namespace nj::runtime::gfx::keys_page {
@@ -70,7 +71,7 @@ void chosen(const in::Source &s) {
     }
 }
 
-int g_aim = 100, g_cam = 100, g_inv = 0, g_look = 1;
+int g_aim = 100, g_cam = 100, g_inv = 0;
 
 }  // namespace
 
@@ -126,19 +127,40 @@ rm::Category category() {
     g_aim = (int)std::lround(cf.mouse_sensitivity * 100.0f);
     g_cam = (int)std::lround(cf.camera_sensitivity * 100.0f);
     g_inv = cf.mouse_invert_y;
-    g_look = cf.mouse_look;
 
-    title("Left and right");
+    title("How Leon moves");
     {
-        static const char *const names[] = {N_("Turn Leon (original)"), N_("Side steps (like the remake)")};
-        static const int values[] = {0, 1};
-        static int side = 0;
-        side = cf.side_steps ? 1 : 0;
+        enum { Original, Turn, Side };
+        static const char *const names[] = {N_("Original"), N_("Turn Leon"), N_("Side steps (like the remake)")};
+        static const int values[] = {Original, Turn, Side};
+        static const char *const hints[] = {
+            "The camera stays behind Leon. Left and right turn him; the mouse only looks around, and then the view goes back behind him.",
+            "Leon turns with the mouse, and the camera with him. Left and right turn him too.",
+            "Side steps: Leon walks sideways and looks where the camera looks; the mouse or the right stick turns both."};
+        static const char *const with_crosshair[] = {
+            "The mouse looks around Leon, and he turns there when he walks or aims. Left and right turn him. With the crosshair on, the camera stays where you leave it, beside his shoulder.",
+            "Leon turns with the mouse, and left and right turn him too. With the crosshair on, the camera stays beside his shoulder.",
+            "Leon walks sideways and looks where the camera looks. With the crosshair on, the camera stays beside his shoulder."};
+        static int moves = 0;
+        moves = cf.side_steps ? Side : cf.mouse_look == 2 ? Turn : Original;
         rm::Option o;
-        o.label = "Movement"; o.kind = rm::Kind::Choice; o.value = &side; o.names = names; o.values = values; o.n = 2;
-        o.hint = "Side steps: Leon walks sideways and looks where the camera looks; the mouse or the right stick turns both.";
-        o.on_change = [](int v) { Config::get().side_steps = v == 1; };
+        o.label = "Movement"; o.kind = rm::Kind::Choice; o.value = &moves; o.names = names; o.values = values; o.n = 3;
+        o.hint = (shoulder::enabled() ? with_crosshair : hints)[moves];
+        o.on_change = [](int v) {
+            auto &c = Config::get();
+            c.side_steps = v == Side;
+            if (v != Side) c.mouse_look = v == Turn ? 2 : 1;
+        };
         c.options.push_back(o);
+        if (moves == Original && !shoulder::enabled()) {
+            static int look = 1;
+            look = cf.mouse_look != 0;
+            rm::Option m;
+            m.label = "The mouse moves the camera"; m.kind = rm::Kind::Toggle; m.value = &look;
+            m.hint = "Off: the mouse only works while aiming.";
+            m.on_change = [](int v) { Config::get().mouse_look = v ? 1 : 0; };
+            c.options.push_back(m);
+        }
     }
     if (cf.side_steps) {
         static const char *const names[] = {N_("Original"), N_("Remaster (test)")};
@@ -160,13 +182,6 @@ rm::Category category() {
     slider("Aiming speed", &g_aim, "Speed of the mouse while aiming or with the knife. 100 is the usual one.", [](int v) { Config::get().mouse_sensitivity = (float)v / 100.0f; }, 10);
     slider("Camera speed", &g_cam, "Speed of the mouse while not aiming, and with the binoculars.", [](int v) { Config::get().camera_sensitivity = (float)v / 100.0f; }, 5);
     {
-        static const char *const names[] = {N_("Look around"), N_("Turn Leon"), N_("Nothing")};
-        static const int values[] = {1, 2, 0};
-        rm::Option o;
-        o.label = "Mouse without aiming"; o.kind = rm::Kind::Choice; o.value = &g_look; o.names = names; o.values = values; o.n = 3;
-        o.hint = "Look around: moves the view, which then returns behind Leon. Turn Leon: he turns with the mouse.";
-        o.on_change = [](int v) { Config::get().mouse_look = v; };
-        c.options.push_back(o);
         rm::Option i;
         i.label = "Invert vertical"; i.kind = rm::Kind::Toggle; i.value = &g_inv;
         i.hint = "Moving the mouse up looks down.";

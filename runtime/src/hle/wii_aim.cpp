@@ -35,11 +35,14 @@
 // champs que la version GameCube de cPlNeck n'a pas) n'est pas reproduite.
 
 #include "input/crosshair.h"
+#include "input/shoulder_camera.h"
 #include "input/wii_pointer.h"
 #include "runtime/game_version.h"
 #include "runtime/config.h"
 #include "runtime/gfx_settings.h"
 #include "runtime/cpu_context.h"
+#include "runtime/env.h"
+#include "runtime/log.h"
 
 #include <chrono>
 #include <cmath>
@@ -162,7 +165,7 @@ void cursor(float& cx, float& cy) {
 }
 
 bool pointer_active() {
-    return nj::runtime::input::wii_aim_enabled() && nj::runtime::input::wii_pointer_get().on;
+    return nj::runtime::input::wii_aim_enabled() && nj::runtime::input::wii_pointer_get().on && !nj::runtime::shoulder::active();
 }
 
 // Decalage de tangage du stick (second m3r de la Wii) : actuel, cible ; lissage nul.
@@ -202,33 +205,18 @@ float g_point[3];
 uint32_t g_point_t = 0;
 float g_pitch_from = 0.0f, g_pitch_to = 0.0f;
 
-// Rayon camera -> curseur (ecran 512 x 448) contre le decor et les ennemis : GetWepTargetPos
-// (0x800F3C78), *p1 recoit le point touche. Rend son resultat (0 rien, 1 decor, 2/3 ennemi),
-// -1 si le rayon n'a pu etre construit. far : le point a 30 m sur le rayon.
-int ray(GuestCpu& cpu, const float* mat, const float* pos, float fovy, float cx, float cy, int wep,
-        float* P, float* far, uint32_t* em) {
+// A line from `pos` along `w` (length 1) against the scenery and the enemies: GetWepTargetPos (0x800F3C78), *p1 receives the point it
+// meets. Returns its result (0 nothing, 1 scenery, 2/3 enemy). far: the point at 30 m on the line.
+int line(GuestCpu& cpu, const float* pos, const float* w, int wep, float* P, float* far, uint32_t* em) {
     auto& m = cpu.mmu;
-    const float h = fovy * 0.5f * kPi / 180.0f;
-    if (h <= 0.0f || h >= 1.5f)
-        return -1;
-    const float v[3] = {(cx - 256.0f) * (640.0f / 512.0f), -(cy - 224.0f) * (480.0f / 448.0f),
-                        -240.0f * std::cos(h) / std::sin(h)};
-    float w[3], n = 0.0f;
-    for (int i = 0; i < 3; ++i) {
-        w[i] = mat[i * 4] * v[0] + mat[i * 4 + 1] * v[1] + mat[i * 4 + 2] * v[2];
-        n += w[i] * w[i];
-    }
-    n = std::sqrt(n);
-    if (n <= 0.0f)
-        return -1;
     // Vecteurs sous la pile du jeu : r1 descend pour que l'appele ne les ecrase pas.
     const uint32_t r1 = cpu.gpr[1];
     const uint32_t sp = (r1 - 0x100) & ~0xFu;
     const uint32_t p0a = sp + 0x40, p1a = sp + 0x50, ema = sp + 0x60, attra = sp + 0x64;
     for (int i = 0; i < 3; ++i) {
         m.write_f32(p0a + i * 4, pos[i]);
-        m.write_f32(p1a + i * 4, pos[i] + w[i] / n * 50000.0f);
-        far[i] = pos[i] + w[i] / n * 30000.0f;
+        m.write_f32(p1a + i * 4, pos[i] + w[i] * 50000.0f);
+        far[i] = pos[i] + w[i] * 30000.0f;
     }
     m.write32(ema, 0);
     m.write32(attra, 0);
@@ -246,6 +234,27 @@ int ray(GuestCpu& cpu, const float* mat, const float* pos, float fovy, float cx,
         P[i] = m.read_f32(p1a + i * 4);
     *em = m.read32(ema);
     return res;
+}
+
+// Rayon camera -> curseur (ecran 512 x 448). -1 si le rayon n'a pu etre construit.
+int ray(GuestCpu& cpu, const float* mat, const float* pos, float fovy, float cx, float cy, int wep,
+        float* P, float* far, uint32_t* em) {
+    const float h = fovy * 0.5f * kPi / 180.0f;
+    if (h <= 0.0f || h >= 1.5f)
+        return -1;
+    const float v[3] = {(cx - 256.0f) * (640.0f / 512.0f), -(cy - 224.0f) * (480.0f / 448.0f),
+                        -240.0f * std::cos(h) / std::sin(h)};
+    float w[3], n = 0.0f;
+    for (int i = 0; i < 3; ++i) {
+        w[i] = mat[i * 4] * v[0] + mat[i * 4 + 1] * v[1] + mat[i * 4 + 2] * v[2];
+        n += w[i] * w[i];
+    }
+    n = std::sqrt(n);
+    if (n <= 0.0f)
+        return -1;
+    for (float& c : w)
+        c /= n;
+    return line(cpu, pos, w, wep, P, far, em);
 }
 
 // Le point sous le curseur, vu par la camera d'avant la mise en joue. Un impact plus proche que
@@ -618,6 +627,208 @@ bool pc_lock_ctrl(GuestCpu& cpu) {
     return true;
 }
 
+// ---------------------------------------------------------------------------------------------
+// The camera over the shoulder (shoulder_camera.cpp): the view turns with the hand, the shot goes where the crosshair is, and the arms
+// are led there. The line of the weapon, as the game works it out, says how far they still are from it.
+float g_arm_yaw = 0, g_arm_pitch = 0;      // what the arms add to the direction of the view
+bool g_reach_ok = false;
+float g_reach[3];                          // what the crosshair was over at the last picture
+
+float pitch_to_arms(float p) { return (p + 0.023f) / 1.19f; }   // radians to m3r, measured (keep_point)
+
+bool shoulder_log() {
+    static const bool on = NJ_ENV("NJ_SHOULDER_LOG") != nullptr;
+    return on;
+}
+
+// The line camera -> crosshair, from beside Leon on: what is behind him does not count.
+bool crosshair_line(nj::runtime::MMU& m, float* from, float* way) {
+    const uint32_t g = m.read32(kPG), pl = m.read32(kPPL);
+    if (!heap_ptr(g) || !heap_ptr(pl))
+        return false;
+    const float h = m.read_f32(g + 0x134) * 0.5f * kPi / 180.0f;
+    if (!(h > 0.05f && h < 1.5f))
+        return false;
+    float x, y, n = 0.0f, ahead = 0.0f;
+    nj::runtime::shoulder::crosshair_at(x, y);
+    const float v[3] = {320.0f * x, -240.0f * y, -240.0f / std::tan(h)};
+    for (int i = 0; i < 3; ++i) {
+        const uint32_t row = g + 0x74 + i * 16;
+        way[i] = m.read_f32(row) * v[0] + m.read_f32(row + 4) * v[1] + m.read_f32(row + 8) * v[2];
+        n += way[i] * way[i];
+    }
+    n = std::sqrt(n);
+    for (int i = 0; i < 3; ++i) {
+        way[i] /= n;
+        const float middle = m.read_f32(pl + 0x94 + i * 4) + (i == 1 ? 1450.0f : 0.0f);
+        ahead += (middle - m.read_f32(g + 0x118 + i * 4)) * way[i];
+    }
+    for (int i = 0; i < 3; ++i)
+        from[i] = m.read_f32(g + 0x118 + i * 4) + way[i] * std::fmax(0.0f, ahead);
+    return true;
+}
+
+// `pos`, `at`: the line of the weapon. Led to the point the crosshair is over, a little at each picture.
+void lead_arms(nj::runtime::MMU& m, uint32_t pos, uint32_t at, const float* from, const float* way) {
+    float gun[3], to[3], reach = 0.0f;
+    for (int i = 0; i < 3; ++i) {
+        gun[i] = m.read_f32(at + i * 4) - m.read_f32(pos + i * 4);
+        reach += (g_reach[i] - from[i]) * way[i];
+    }
+    if (!g_reach_ok || !(reach < 30000.0f))
+        reach = 30000.0f;
+    reach = std::fmax(reach, 2500.0f);     // closer, he would have to bend his arms
+    for (int i = 0; i < 3; ++i)
+        to[i] = from[i] + way[i] * reach - m.read_f32(pos + i * 4);
+    const float a = std::hypot(gun[0], gun[2]), b = std::hypot(to[0], to[2]);
+    if (a < 1.0f || b < 1.0f)
+        return;
+    float yaw = std::atan2(to[0], to[2]) - std::atan2(gun[0], gun[2]);
+    yaw -= 2 * kPi * std::floor((yaw + kPi) / (2 * kPi));
+    const float pitch = std::atan2(to[1], b) - std::atan2(gun[1], a);
+    if (shoulder_log())
+        NJ_PRINTF("[BRAZOS] falta lado=%.4f alto=%.4f puesto lado=%.4f alto=%.4f alcance=%.0f\n", yaw, pitch, g_arm_yaw, g_arm_pitch, reach);
+    if (std::fabs(yaw) > 0.6f || std::fabs(pitch) > 0.6f)
+        return;                            // still being raised, or the kick of the shot
+    g_arm_yaw = std::fmin(0.30f, std::fmax(-0.30f, g_arm_yaw + yaw * 0.18f));
+    g_arm_pitch = std::fmin(0.25f, std::fmax(-0.25f, g_arm_pitch + pitch * 0.15f));
+}
+
+// PlWepLockCtrl. The mouse has already turned the view (shoulder::pad_read); the stick and the keys do it here, with the speeds of the game.
+bool shoulder_lock_ctrl(GuestCpu& cpu) {
+    namespace sh = nj::runtime::shoulder;
+    auto& m = cpu.mmu;
+    const uint32_t g = m.read32(kPG), pl = m.read32(kPPL);
+    if (!heap_ptr(g) || !heap_ptr(pl) || m.read8(pl + 0xFC) != 0)
+        return false;
+    if (m.read8(pl + 0xFD) == 0xB) {       // the knife: the game's own routine, from where the view looks
+        const float t = std::fmin(1.0f, std::fmax(-1.0f, pitch_to_arms(sh::pitch())));
+        m.write_f32(kM3r, t);
+        m.write_f32(kM3r + 4, t);
+        return false;
+    }
+    if (m.read8(pl + 0xFD) != 6)
+        return false;
+    float spd, spd2;
+    weapon_speeds(m.read8(g + nj::runtime::pg(0x4FB0)), m.read8(g + nj::runtime::pg(0x4FB1)), spd, spd2);
+    const float dX = (float)(int8_t)m.read8(kJoy), dY = (float)(int8_t)m.read8(kJoy + 1);
+    const uint32_t on = m.read32(kJoy + 0x10);
+    float rep = m.read_f32(kRepCtr);
+    rep = dX != 0.0f || dY != 0.0f || (on & 0xF) ? std::fmin(7.0f, rep + 1.0f) : 0.0f;
+    m.write_f32(kRepCtr, rep);
+
+    call(cpu, kFnKamae);
+    bool kamae = cpu.gpr[3] != 0;
+    if (!kamae) {
+        call(cpu, kFnLKamae);
+        kamae = cpu.gpr[3] != 0;
+    }
+    if (!kamae)
+        return false;
+
+    float yaw = -2.0f * spd * dX * rep * kPi / 40000.0f, up = spd2 * dY * rep * 0.15f / 2000.0f;
+    if (on & 1) yaw += spd * rep * kPi / 560.0f;
+    if (on & 2) yaw -= spd * rep * kPi / 560.0f;
+    if (on & 8) up += 0.035f * rep / 7.0f;
+    if (on & 4) up -= 0.035f * rep / 7.0f;
+    if ((int32_t)m.read32(m.read32(kPSys)) < 0) up = -up;
+    if (yaw != 0.0f || up != 0.0f)
+        sh::turn(cpu, yaw, 1.19f * up);
+
+    const float arms = std::fmin(1.0f, std::fmax(-1.0f, pitch_to_arms(sh::pitch()) + g_arm_pitch));
+    m.write_f32(kM3r, arms);
+    m.write_f32(kM3r + 4, arms);
+    m.write_f32(pl + 0x400, g_arm_yaw);
+    cpu.gpr[3] = kMot3;
+    cpu.fpr[1] = cpu.ps1[1] = arms;
+    call(cpu, kFnMot3Move);
+    const uint32_t waist = m.read32(pl + 0x790);
+    if (heap_ptr(waist))
+        m.write_f32(waist + 4, m.read_f32(waist + 4) * 0.6f + g_arm_yaw * 0.4f);
+    return true;
+}
+
+// The bullet still leaves the weapon, towards what the crosshair is over. The pellets of a shotgun come one after the other in the same
+// picture, the middle one first: they are turned together, so that they open as the game wants.
+struct Shot {
+    uint32_t picture = 0xFFFFFFFFu;
+    float muzzle[3], from[3];              // of the first one: where the game had it, where it leaves from
+    float axis[3], c = 1.0f, s = 0.0f;     // the turn, around it
+} g_fire;
+
+void shoulder_shot(GuestCpu& cpu, uint32_t p0a, uint32_t p1a, int wep) {
+    auto& m = cpu.mmu;
+    float p0[3], p1[3];
+    for (int i = 0; i < 3; ++i) {
+        p0[i] = m.read_f32(p0a + i * 4);
+        p1[i] = m.read_f32(p1a + i * 4);
+    }
+    const uint32_t picture = nj::runtime::shoulder::pictures();
+    if (g_fire.picture != picture) {
+        float from[3], way[3], hit[3], far[3];
+        nj::runtime::shoulder::hand_shot();
+        if (!crosshair_line(m, from, way))
+            return;
+        const auto gpr = cpu.gpr;
+        const auto fpr = cpu.fpr;
+        const auto ps1 = cpu.ps1;
+        const auto cr = cpu.cr;
+        const uint32_t lr = cpu.lr;
+        uint32_t em = 0;
+        const int res = line(cpu, from, way, wep, hit, far, &em);
+        cpu.gpr = gpr;
+        cpu.fpr = fpr;
+        cpu.ps1 = ps1;
+        cpu.cr = cr;
+        cpu.lr = lr;
+        float a[3], d[3], la = 0.0f, n = 0.0f, along = 0.0f;
+        for (int i = 0; i < 3; ++i) {
+            a[i] = p1[i] - p0[i];
+            d[i] = (res > 0 ? hit : far)[i] - p0[i];
+            la += a[i] * a[i];
+            n += d[i] * d[i];
+            along += d[i] * way[i];
+        }
+        la = std::sqrt(la);
+        n = std::sqrt(n);
+        if (la < 1.0f)
+            return;
+        // So close that the weapon is already past it: the line of the crosshair itself.
+        const bool past = n < 1.0f || along < 0.7f * n;
+        for (int i = 0; i < 3; ++i) {
+            a[i] /= la;
+            d[i] = past ? way[i] : d[i] / n;
+            g_fire.muzzle[i] = p0[i];
+            g_fire.from[i] = past ? from[i] : p0[i];
+        }
+        float* x = g_fire.axis;
+        x[0] = a[1] * d[2] - a[2] * d[1];
+        x[1] = a[2] * d[0] - a[0] * d[2];
+        x[2] = a[0] * d[1] - a[1] * d[0];
+        g_fire.s = std::sqrt(x[0] * x[0] + x[1] * x[1] + x[2] * x[2]);
+        g_fire.c = a[0] * d[0] + a[1] * d[1] + a[2] * d[2];
+        for (int i = 0; i < 3; ++i)
+            x[i] = g_fire.s > 1e-6f ? x[i] / g_fire.s : (i == 1 ? 1.0f : 0.0f);
+        g_fire.picture = picture;
+        if (shoulder_log())
+            NJ_PRINTF("[TIRO] arma=%d toca=%d enemigo=%08X a %.0f mm pegado=%d giro=%.3f canon=%.0f,%.0f,%.0f\n", wep, res, em, n, (int)past,
+                      std::atan2(g_fire.s, g_fire.c), p0[0], p0[1], p0[2]);
+    }
+    auto turn = [&](const float* p, uint32_t to) {
+        const float* x = g_fire.axis;
+        const float v[3] = {p[0] - g_fire.muzzle[0], p[1] - g_fire.muzzle[1], p[2] - g_fire.muzzle[2]};
+        const float dot = (x[0] * v[0] + x[1] * v[1] + x[2] * v[2]) * (1.0f - g_fire.c);
+        const float w[3] = {x[1] * v[2] - x[2] * v[1], x[2] * v[0] - x[0] * v[2], x[0] * v[1] - x[1] * v[0]};
+        for (int i = 0; i < 3; ++i)
+            m.write_f32(to + i * 4, g_fire.from[i] + v[i] * g_fire.c + w[i] * g_fire.s + x[i] * dot);
+    };
+    turn(p0, p0a);
+    turn(p1, p1a);
+    if (shoulder_log())
+        NJ_PRINTF("[PERDIGON] %.0f,%.0f,%.0f a %.0f,%.0f,%.0f\n", m.read_f32(p0a), m.read_f32(p0a + 4), m.read_f32(p0a + 8), m.read_f32(p1a),
+                  m.read_f32(p1a + 4), m.read_f32(p1a + 8));
+}
+
 } // namespace
 
 namespace nj::runtime::input {
@@ -685,7 +896,7 @@ void nj_wii_PlWepLockCtrl(GuestCpu& cpu, GuestFn orig) {
         cpu.pc = lr;
         return;
     }
-    if (nj::runtime::input::pc_aim_enabled()) {
+    if (nj::runtime::input::pc_aim_enabled() || nj::runtime::shoulder::active()) {
         // pc_lock_ctrl appelle des fonctions du jeu (joyKamae...) avant de savoir s'il prend la
         // main : s'il la rend, la routine d'origine doit retrouver ses arguments (r3 = pl) et
         // ses registres intacts, sinon elle travaille sur un joueur a l'adresse 0 (plantage au
@@ -695,7 +906,7 @@ void nj_wii_PlWepLockCtrl(GuestCpu& cpu, GuestFn orig) {
         const auto ps1 = cpu.ps1;
         const auto cr = cpu.cr;
         const uint32_t xer = cpu.xer, fpscr = cpu.fpscr;
-        if (pc_lock_ctrl(cpu)) {
+        if (nj::runtime::shoulder::active() ? shoulder_lock_ctrl(cpu) : pc_lock_ctrl(cpu)) {
             cpu.lr = lr;
             cpu.pc = lr;
             return;
@@ -716,10 +927,31 @@ void nj_wii_PlWepLockCtrl(GuestCpu& cpu, GuestFn orig) {
 void nj_wii_getMarkerPos(GuestCpu& cpu, GuestFn orig) {
     const uint32_t pos = cpu.gpr[4], at = cpu.gpr[5];
     nj::runtime::crosshair::laser_line(at);
+    auto& m = cpu.mmu;
+    const bool shoulder = nj::runtime::shoulder::active() && heap_ptr(pos) && heap_ptr(at);
+    if (shoulder) {                        // drawLaserSight left there what its line met at the last picture
+        g_reach_ok = true;
+        for (int i = 0; i < 3; ++i)
+            g_reach[i] = m.read_f32(at + i * 4);
+    }
     orig(cpu);
+    float from[3], way[3];
+    if (shoulder && crosshair_line(m, from, way)) {
+        lead_arms(m, pos, at, from, way);
+        float len = 0.0f;
+        for (int i = 0; i < 3; ++i) {
+            const float d = m.read_f32(at + i * 4) - m.read_f32(pos + i * 4);
+            len += d * d;
+        }
+        len = std::sqrt(len);
+        for (int i = 0; i < 3; ++i) {
+            m.write_f32(pos + i * 4, from[i]);
+            m.write_f32(at + i * 4, from[i] + way[i] * len);
+        }
+        return;
+    }
     if (!pointer_active())
         return;
-    auto& m = cpu.mmu;
     const uint32_t g = m.read32(kPG);
     if (!heap_ptr(g) || !heap_ptr(pos) || !heap_ptr(at))
         return;
@@ -837,8 +1069,13 @@ void nj_wii_frame(GuestCpu& cpu) {
 void nj_wii_PlWepHitCheck2(GuestCpu& cpu, GuestFn orig) {
     auto& m = cpu.mmu;
     const uint32_t pl = m.read32(kPPL), g = m.read32(kPG);
-    const uint32_t p0a = cpu.gpr[4], p1a = cpu.gpr[5];
-    if (pointer_active() && now_ms() - g_pose_ms <= 300 && cpu.gpr[3] == pl && heap_ptr(pl) &&
+    const uint32_t p0a = cpu.gpr[4], p1a = cpu.gpr[5], type = cpu.gpr[6];
+    // 0x12..0x16, 0x29, 0x2D: something that blows up where it is.
+    const bool blast = (type >= 0x12 && type <= 0x16) || type == 0x29 || type == 0x2D;
+    if (nj::runtime::shoulder::active() && !blast && cpu.gpr[3] == pl && heap_ptr(pl) && heap_ptr(g) && heap_ptr(p0a) && heap_ptr(p1a)) {
+        if (m.read8(pl + 0xFC) == 0 && m.read8(pl + 0xFD) == 6)
+            shoulder_shot(cpu, p0a, p1a, m.read8(g + nj::runtime::pg(0x4FB0)));
+    } else if (pointer_active() && now_ms() - g_pose_ms <= 300 && cpu.gpr[3] == pl && heap_ptr(pl) &&
         heap_ptr(g) && heap_ptr(p0a) && heap_ptr(p1a)) {
         const auto gsave = cpu.gpr;
         const auto fsave = cpu.fpr;

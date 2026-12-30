@@ -74,7 +74,15 @@ Default keys. Each action takes up to two keys, mouse buttons or wheel notches; 
 | Examine (Y) | F |
 | Rotate or change page (L / R) | Q / R |
 
-While not aiming, the mouse looks around. The same page can make it turn Leon instead, or do nothing. **F10** always opens Nightjar's own menu.
+**F10 > Keyboard and mouse > Movement** has three ways of moving:
+
+- **Original**: the camera stays behind Leon; the mouse only looks around, and the view comes back.
+- **Turn Leon**: he turns with the mouse.
+- **Side steps**: he walks sideways and looks where the camera looks.
+
+**F10 > Aim > Crosshair** replaces the red laser with a crosshair and brings its own camera: always beside Leon's shoulder, turned with the mouse or the right stick, walking and aiming. The shot goes where the crosshair is, and Leon's hand moves it a little (**Crosshair sway**). Cutscenes, ladders, scopes and binoculars keep the game's camera. USA retail disc only; the game code has to be translated again with this version of `recomp`.
+
+**F10** always opens Nightjar's own menu.
 
 ## 60 FPS mode
 

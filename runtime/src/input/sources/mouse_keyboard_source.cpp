@@ -9,6 +9,7 @@
 #include "input/keymap_state.h"
 #include "input/input_manager.h"
 #include "input/mouse_turn.h"
+#include "input/shoulder_camera.h"
 #include "input/mouse_events.h"
 #include "input/wii_pointer.h"
 #include "input/touch_overlay.h"
@@ -277,6 +278,12 @@ void KbmSource::poll(PadState pads[4]) {
             dy = (int) std::lround(40.0f * std::sin(t * 1.047f));
             if (std::fmod(t, 12.0f) > 9.0f)
                 dx = 90;
+        }
+
+        // The camera of the crosshair takes the mouse for itself, walking and aiming.
+        if (shoulder::active() && sit.ctx == CtxScene && !sit.binoculars && !sit.qte) {
+            if (dx || dy) shoulder::mouse(dx, (int) std::lround(-(float) dy * inv));
+            dx = dy = 0;
         }
 
         // Rotation directe dans la structure du joueur, a la maniere de

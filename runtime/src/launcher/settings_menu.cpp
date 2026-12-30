@@ -6,12 +6,14 @@
 #include "runtime/report.h"
 #include "host.h"
 #include "i18n.h"
+#include "crosshair_notice.h"
 #include "crosshair_view.h"
 #include "input/touch_overlay.h"
 #include "input/touch_source.h"
 #include "ui_fonts.h"
 #include "previews.h"
 #include "rmenu.h"
+#include "input/shoulder_camera.h"
 #include "keys_page.h"
 #include "input/keymap_state.h"
 #include "input/mouse_events.h"
@@ -348,7 +350,8 @@ void save_config(SDL_Window *window) {
         const auto &cf = Config::get();
         write_section("[crosshair]", {{"enabled", cf.crosshair ? "true" : "false"}, {"only_aiming", cf.crosshair_aim_only ? "true" : "false"}, {"shape", std::to_string(cf.crosshair_shape)},
                                       {"size", std::to_string(cf.crosshair_size)}, {"color", std::to_string(cf.crosshair_color)},
-                                      {"opacity", std::to_string(cf.crosshair_opacity)}});
+                                      {"opacity", std::to_string(cf.crosshair_opacity)}, {"sway", std::to_string(cf.crosshair_sway)},
+                                      {"notice", cf.crosshair_notice ? "true" : "false"}});
     }
     write_section("[player]", {{"character", std::to_string(g_character)}});
     write_section("[meta]", {{"settings_version", std::to_string(kSettingsVersion)}});
@@ -457,8 +460,11 @@ void set_open(bool open) {
     if (g_menu_open && !open && g_menu_window) save_config(g_menu_window);
     if (g_menu_open && !open) g_settings_reset_notice = false;
     if (g_menu_open != open && nj::native::loaded()) nj::native::pause(open);   // jeu natif : en pause tant que le menu est ouvert
+    const bool opens = open && !g_menu_open;
     g_menu_open = open;
     keys_page::cancel();
+    crosshair_notice::cancel();
+    if (opens) crosshair_notice::menu_opened();
     nj::runtime::input::key_states().release_all();   // what is held now belongs to the menu, not to the game
 #ifdef NJ_MOBILE
     // Au doigt : ImGui ne lit que la souris, SDL lui traduit les touchers le temps du menu (le
@@ -488,6 +494,7 @@ void menu_toggle() { set_open(!g_menu_open); }
 
 void menu_event(const void *ev) {
     const SDL_Event &e = *static_cast<const SDL_Event *>(ev);
+    if (g_menu_open && crosshair_notice::event(e)) return;
     if (g_menu_open && keys_page::event(e)) return;   // a key is being chosen: it is not for the menu
     if (e.type == SDL_KEYDOWN && !e.key.repeat && (e.key.keysym.scancode == SDL_SCANCODE_F10 || e.key.keysym.sym == SDLK_F10)) {
         set_open(!g_menu_open);
@@ -1340,13 +1347,14 @@ void menu_frame(SDL_Window *window) {
             choice(c, "Button mapping", g_controller_layout, cl_names, cl_values, 5, "GameCube: buttons as on the original pad. Type I/II/III: the layouts of the PC version. GameCube faithful: DualShock/Xbox with original GameCube logic.");
             static const char *const aim_names[] = {N_("Wii Edition (pointer)"), N_("GameCube (stick)"), N_("PC (RE4 UHD mouse)")};
             static const int aim_values[] = {0, 1, 2};
-            choice(c, "Aim with", g_aim_mode, aim_names, aim_values, 3, "Wii: the crosshair moves freely on screen. GameCube: the stick moves the laser, like the original. PC: mouse aiming.");
+            const bool own_camera = nj::runtime::shoulder::enabled();   // the crosshair brings its own way of aiming
+            if (!own_camera) choice(c, "Aim with", g_aim_mode, aim_names, aim_values, 3, "Wii: the crosshair moves freely on screen. GameCube: the stick moves the laser, like the original. PC: mouse aiming.");
             if (g_aim_mode == 1) {
                 static const char *const sa_names[] = {N_("Original"), N_("Fast"), N_("Very fast")};
                 static const int sa_values[] = {0, 1, 2};
                 choice(c, "Stick aim speed", g_stick_aim, sa_names, sa_values, 3, "Fast: precise near the center, up to twice as fast when the stick is pushed all the way.");
             }
-            if (g_aim_mode == 2) {
+            if (g_aim_mode == 2 && !own_camera) {
                 static const char *const cam_names[] = {N_("Locked to aim (Modern)"), N_("Detached (Classic)")};
                 static const int cam_values[] = {0, 1};
                 choice(c, "Aim camera", g_aim_detach, cam_names, cam_values, 2, "Modern: the camera follows the crosshair. Classic: the camera stays still.");
@@ -1357,8 +1365,11 @@ void menu_frame(SDL_Window *window) {
                 ch_on = cf.crosshair ? 1 : 0;
                 rm::Option o;
                 o.label = "Crosshair"; o.kind = rm::Kind::Toggle; o.value = &ch_on;
-                o.hint = "In place of the red laser of the weapons. Always on screen: when aiming it is where the shot lands, and it turns red on an enemy.";
-                o.on_change = [](int v) { Config::get().crosshair = v != 0; };
+                o.hint = "In place of the red laser of the weapons. The camera stays fixed beside Leon's shoulder and the shot goes where the crosshair is; it turns red on an enemy.";
+                o.on_change = [](int v) {
+                    if (v) crosshair_notice::ask();
+                    else Config::get().crosshair = false;
+                };
                 add(c, o);
                 if (ch_on) {
                     static const char *const sh_names[] = {N_("Cross"), N_("Circle"), N_("Dot")};
@@ -1374,6 +1385,10 @@ void menu_frame(SDL_Window *window) {
                     w.on_change = [](int v) { Config::get().crosshair_aim_only = v == 1; };
                     add(c, w);
                     choice(c, "Crosshair color", cf.crosshair_color, co_names, five, 5, "It turns red on an enemy (white if you choose red).");
+                    if (own_camera) {
+                        static const char *const sw_names[] = {N_("Off"), N_("Low"), N_("Normal"), N_("High")};
+                        choice(c, "Crosshair sway", cf.crosshair_sway, sw_names, five, 4, "How much Leon's hand moves the crosshair while aiming. The shot goes where it is at that moment. More when he is hurt, has just stopped or has just fired.");
+                    }
                     slider(c, "Crosshair size", cf.crosshair_size, 50, 200, 10, "100 is the usual size.");
                     slider(c, "Crosshair opacity", cf.crosshair_opacity, 20, 100, 10, "Lower is more transparent.");
                 }
@@ -1518,7 +1533,7 @@ void menu_frame(SDL_Window *window) {
             attach("Controls", "Aim with", 0.62f, [](const pv::Ctx &k) { pv::aim_demo(k, g_aim_mode, g_stick_aim, 0, 0); });
             attach("Controls", "Stick aim speed", 0.62f, [](const pv::Ctx &k) { pv::aim_demo(k, 1, g_stick_aim, 1, 0); });
             attach("Controls", "Aim camera", 0.62f, [](const pv::Ctx &k) { pv::aim_demo(k, 2, 0, 2, g_aim_detach); });
-            for (const char *o : {"Crosshair", "Show crosshair", "Crosshair shape", "Crosshair color", "Crosshair size", "Crosshair opacity"})
+            for (const char *o : {"Crosshair", "Show crosshair", "Crosshair shape", "Crosshair color", "Crosshair sway", "Crosshair size", "Crosshair opacity"})
                 attach("Controls", o, 0.62f, [](const pv::Ctx &k) {
                     k.dl->AddRectFilled(k.a, k.b, IM_COL32(46, 44, 42, 255));
                     if (Config::get().crosshair) crosshair_draw(k.dl, ImVec2((k.a.x + k.b.x) * 0.5f, (k.a.y + k.b.y) * 0.5f), (k.b.y - k.a.y) * 6.0f, std::fmod(k.t, 3.0) > 2.0);
@@ -1593,7 +1608,7 @@ void menu_frame(SDL_Window *window) {
             // inversee, vibration, couteau rapide) + icones et manette branchee ; le tactile et la visee ont leur rubrique
             // (colonne Nightjar) ; le mode debug va dans Rapport.
             static const char *const kTouch[] = {"Button look", "Opacity", "Action button", "Layout", "Lock style", "Touch controls", "Button animation", "Button size", "Edit touch layout"};
-            static const char *const kAim[] = {"Crosshair", "Show crosshair", "Crosshair shape", "Crosshair color", "Crosshair size", "Crosshair opacity", "Aim with", "Stick aim speed", "Aim camera"};
+            static const char *const kAim[] = {"Crosshair", "Show crosshair", "Crosshair sway", "Crosshair shape", "Crosshair color", "Crosshair size", "Crosshair opacity", "Aim with", "Stick aim speed", "Aim camera"};
             (void) N_("Aim and Wii controls");   // cles de traduction des rubriques et de l'indication de defilement (rmenu)
             (void) N_("The game");
             (void) N_("%d more settings");
@@ -1615,6 +1630,8 @@ void menu_frame(SDL_Window *window) {
                 }
                 cc.options = keep;
             }
+            // the crosshair first: turning it on hides rows of the others, and the chosen row must not move
+            std::stable_partition(aim.options.begin(), aim.options.end(), [](const rm::Option &o) { return std::strstr(o.label, "rosshair") != nullptr; });
             for (auto &cc : cats)
                 if (has_debug && std::strcmp(cc.label, "Report") == 0 && !cc.custom) cc.options.push_back(debug_opt);
             // colonnes : les quatre rubriques du menu OPTIONS du jeu a gauche, celles de Nightjar a droite
@@ -1659,8 +1676,10 @@ void menu_frame(SDL_Window *window) {
         }
         bool quit = false;
         const float dp = std::max(1.0f, io.DisplaySize.y / 450.0f);
+        if (crosshair_notice::busy()) ImGui::GetIO().ClearInputKeys();
         rm::draw(cats, rst, g_skin, [](const char *k) { return TXT(k); }, ImVec2(0.0f, 0.0f), io.DisplaySize, dp, quit);
         keys_page::draw_dialog(g_skin, io.DisplaySize, dp);
+        crosshair_notice::draw(g_skin, io.DisplaySize, dp);
         g_show_fps = m_fps != 0;
         if (g_vsync != (m_vsync != 0)) {
             g_vsync = m_vsync != 0;

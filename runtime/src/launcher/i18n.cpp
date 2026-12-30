@@ -28,6 +28,7 @@ struct Lang {
 #include "i18n_data.inc"                // kKeys[], tables par langue, kLangs[], kLangCount
 
 // Texts added after the generated tables: English and Spanish by hand; the other languages show English.
+// kEvery: the few that every language has.
 struct Extra { const char *en, *es; };
 #include "i18n_extra.inc"               // kExtra[]
 
@@ -91,6 +92,9 @@ const char *tr(const char *en) {
     const auto it = g_index.find(std::string_view(en));
     const char *t = it == g_index.end() ? nullptr : kLangs[g_active].table[it->second];
     if (t && *t) return t;
+    static_assert(kLangCount == 12);
+    for (const auto &x : kEvery)
+        if (!std::strcmp(x[0], en)) return x[g_active];
     if (!std::strcmp(kLangs[g_active].code, "es"))
         for (const Extra &x : kExtra)
             if (!std::strcmp(x.en, en)) return x.es;

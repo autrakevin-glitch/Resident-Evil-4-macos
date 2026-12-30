@@ -827,18 +827,27 @@ fragment float4 f(constant U &u [[buffer(0)]]) { return u.color; })";
     }
     if (shapes_.size() > 20000) shapes_.clear();
     Shape &s = shapes_[key];
-    if (s.shape && s.shape != shape) {
-      if (s.picture == drawn_) s.many = true;   // two pieces that look the same: not known apart
-      else s.moved = std::min(s.moved + 1, 3);
+    if (s.picture != drawn_) {   // over the last pictures, those where none of these was as in the one before
+      if (s.now && s.fresh) ++s.moved;
+      if (++s.seen >= (s.most > 1 ? 24 : 5)) {
+        if (s.moved * 3 >= s.seen) s.soft = true;
+        s.seen = s.moved = 0;
+      }
+      s.before = std::min(s.now, 4);
+      s.turn = 1 - s.turn;   // the older ones are at 1 - turn
+      s.now = 0;
+      s.fresh = s.before > 0;
+      s.picture = drawn_;
     }
-    s.shape = shape;
-    s.picture = drawn_;
-    return s.moved >= 3 && !s.many;
+    for (int i = 0; i < s.before; ++i) s.fresh = s.fresh && s.shape[1 - s.turn][i] != shape;
+    if (s.now < 4) s.shape[s.turn][s.now] = shape;
+    s.most = std::max(s.most, ++s.now);
+    return s.soft;
   }
   struct Shape {
-    uint64_t shape = 0, picture = 0;
-    int moved = 0;
-    bool many = false;
+    uint64_t shape[2][4] = {}, picture = 0;   // of up to four pieces that look the same, in this picture and the one before
+    int turn = 0, now = 0, before = 0, most = 0, seen = 0, moved = 0;
+    bool fresh = false, soft = false;
   };
   std::unordered_map<uint64_t, Shape> shapes_;
   bool soft_ = false;

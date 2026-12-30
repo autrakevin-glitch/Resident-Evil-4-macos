@@ -418,16 +418,30 @@ void TexCache::clear() {
 
 // Cache plein : on retire les textures du premier quart de la plage des derniers usages (les plus
 // longtemps inutilisees), sans tri.
+// After a room change that quarter was nearly everything: 1800 textures deleted at once, 45 ms on an M1. Now the 24 oldest go each time, so
+// the work is spread over the pictures that need the space; the quarter stays for a cache a quarter over its size. NJ_TEXCLEAR=1: as before.
 void TexCache::evict_old() {
     if (cache.empty())
         return;
     const auto [lo, hi] = std::minmax_element(cache.begin(), cache.end(), [](const auto& x, const auto& y) {
         return x.second.last_use < y.second.last_use;
     });
-    const uint64_t oldest = lo->second.last_use, cutoff = oldest + (hi->second.last_use - oldest) / 4 + 1;
+    const uint64_t oldest = lo->second.last_use;
+    uint64_t cutoff = oldest + (hi->second.last_use - oldest) / 4 + 1;
+    static const bool quarter = NJ_ENV("NJ_TEXCLEAR") != nullptr;
+    static constexpr size_t kFew = 24;
+    size_t most = cache.size();
+    if (!quarter && cache.size() > kFew && cache_bytes < cache_budget_bytes() / 4 * 5) {
+        static std::vector<uint64_t> uses;
+        uses.clear();
+        for (const auto& e : cache) uses.push_back(e.second.last_use);
+        std::nth_element(uses.begin(), uses.begin() + kFew, uses.end());
+        cutoff = uses[kFew] + 1;   // equal last uses: never more than kFew all the same
+        most = kFew;
+    }
     size_t dropped = 0;
     for (auto it = cache.begin(); it != cache.end();) {
-        if (it->second.last_use < cutoff) {
+        if (dropped < most && it->second.last_use < cutoff) {
             it = drop(it);
             ++dropped;
         } else {

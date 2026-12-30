@@ -173,6 +173,21 @@ bool pointer_active() {
 // Decalage de tangage du stick (second m3r de la Wii) : actuel, cible ; lissage nul.
 float g_stick_pitch = 0.0f;
 
+// See nj_aim_from_view.
+bool g_from_view = false;
+// The same ratio does not mean the same angle in both cameras: a few degrees behind Leon, which change with the place, 67 with a weapon up
+// (measured). So it is the angle that is kept. A view that nobody moved leaves the arms level, as in the game.
+float view_to_arms(float angle, float ratio) {
+    if (!std::isfinite(angle) || !std::isfinite(ratio))
+        return 0.0f;
+    static float rest = -0.023f;           // the angle of this place when nobody moves the view
+    if (std::fabs(ratio) < 0.02f)
+        rest = std::fmin(0.3f, std::fmax(-0.3f, angle));
+    return std::fmin(1.0f, std::fmax(-1.0f, (angle - rest) / 1.176f)) * std::fmin(1.0f, std::fabs(ratio) / 0.15f);
+}
+float g_view = 0;                          // the tilt of the view when the weapon was asked for, as m3r; then where the raise leads
+bool own_camera() { return g_from_view && !nj::runtime::shoulder::active(); }
+
 // ---------------------------------------------------------------- repris du mod UHD
 // (mod_voiture/uhd/visee_wii_uhd.cpp, mesures du 26/09 sur l'UHD, meme code de jeu).
 
@@ -294,6 +309,8 @@ void keep_point(GuestCpu& cpu, int wep, uint32_t pl, float cy) {
         g_point_t = now;
         g_point_posed = false;
         g_pitch_done = false;
+        if (own_camera())
+            g_stick_pitch = g_view;        // from where the view was, not from level
         g_pitch_from = g_pitch_to = g_stick_pitch;
     }
     if (!g_point_on)
@@ -886,6 +903,54 @@ bool weapon_forms(int wep, Forms& f) {
 }
 constexpr uint32_t kFnMot3Set = 0x8013F958;   // cMot3::set on the USA disc, the only one the camera over the shoulder knows
 
+// The cameras of the game, without the crosshair. Behind Leon, CameraQuasiFPS tilts by a ratio (-1..1) that comes from the C stick, and from
+// m3r as soon as a weapon is up. Every raise asks CameraControl::getCameraPitch() for the first m3r, but on the GameCube that function is
+// `return 0.0f`: the arms start level whatever the view, and the view goes back to level by itself. That constant (nothing else reads it) is
+// given the tilt of the view here, and the game does the rest: the arms, the point it remembers, the slash, the camera.
+constexpr uint32_t kCameraPitch = 0x801DE580;                     // USA
+constexpr nj::runtime::GameAddr kCamCtrl{0x80270604};
+constexpr uint32_t kRatio = 0x278 + 0x200;                        // CameraControl, CameraQuasiFPS: the ratio
+void nj_aim_from_view(GuestCpu& cpu) {
+    auto& m = cpu.mmu;
+    g_from_view = false;
+    if (nj::runtime::game_version() != nj::runtime::GameVersion::Usa)
+        return;
+    const uint32_t pl = m.read32(kPPL);
+    float first = 0.0f;
+    if (heap_ptr(pl) && !nj::runtime::shoulder::enabled()) {
+        const int routine = m.read8(pl + 0xFC) == 0 ? m.read8(pl + 0xFD) : -1, sub = m.read8(pl + 0xFE), step = m.read8(pl + 0xFF);
+        const bool weapon = routine == 6 || routine == 0xB;
+        if (!weapon || sub == 3) {
+            const uint32_t g = m.read32(kPG);
+            g_view = 0.0f;
+            if (heap_ptr(g) && m.read8(kCamCtrl + 0x34) == 10) {
+                float d[3];
+                for (int i = 0; i < 3; ++i)
+                    d[i] = m.read_f32(g + 0x124 + i * 4) - m.read_f32(g + 0x118 + i * 4);
+                g_view = view_to_arms(std::atan2(d[1], std::sqrt(d[0] * d[0] + d[2] * d[2])), m.read_f32(kCamCtrl + kRatio));
+            }
+        }
+        g_from_view = weapon;
+        first = g_view * kPi / 2.0f;
+        if (first > 0.0f)
+            first *= 0.5f;                 // the game doubles it
+        if (weapon && (sub || step))
+            first = 0.0f;
+        // Scoped rifles do not ask: they keep the height of the last time until they are up.
+        static bool raising = false;
+        const bool raise = routine == 6 && sub == 0 && step != 0;
+        const uint32_t wep = m.read32(pl + 0x788);
+        if (raise && !raising && std::fabs(m.read_f32(kM3r) - g_view) > 0.02f && heap_ptr(wep)) {
+            m.write_f32(kM3r, g_view);
+            m.write_f32(kM3r + 4, g_view);
+            m.write_f32(wep + 0x28, g_view * kPi / 2.0f);
+        }
+        raising = raise;
+    }
+    if (m.read_f32(kCameraPitch) != first)
+        m.write_f32(kCameraPitch, first);
+}
+
 // The camera over the shoulder may already look up or down when the weapon is raised. The game starts every raise level (its own camera is
 // level then), with one single form, and only corrects the arms once the weapon is up: they went the wrong way first. The knife gets the
 // high and low forms of the pose it ends in, and is followed through the slash too: the blade cuts where it is seen. The raise of a gun leads
@@ -893,7 +958,7 @@ constexpr uint32_t kFnMot3Set = 0x8013F958;   // cMot3::set on the USA disc, the
 void nj_aim_shoulder_arms(GuestCpu& cpu, int sub, int step) {
     auto& m = cpu.mmu;
     const uint32_t pl = m.read32(kPPL), g = m.read32(kPG);
-    if (!nj::runtime::shoulder::active() || !heap_ptr(pl) || !heap_ptr(g))
+    if (!(nj::runtime::shoulder::active() || own_camera()) || !heap_ptr(pl) || !heap_ptr(g))
         return;
     const bool knife = m.read8(pl + 0xFD) == 0xB;
     if (step == 0 || !(sub == 0 || (knife && (sub == 2 || (sub == 1 && step == 4)))))
@@ -901,7 +966,9 @@ void nj_aim_shoulder_arms(GuestCpu& cpu, int sub, int step) {
     // cMot3: the model, what it was last given, the form in the middle, the high one, the low one; its own animation at +0x18.
     if (m.read32(kMot3) != pl || m.read32(pl + 0x2A8) != kMot3 + 0x18)
         return;
-    float to = arms_pitch(knife);
+    const bool laser = own_camera();
+    float to = !laser ? arms_pitch(knife) : knife && sub == 0 ? g_view : m.read_f32(kM3r);
+    const float aim = to;
     if (sub == 0 && knife)
         to *= std::fmin(1.0f, (m.read_f32(pl + 0x290) + 1.0f) / 8.0f);
     m.write_f32(kM3r, to);
@@ -915,7 +982,7 @@ void nj_aim_shoulder_arms(GuestCpu& cpu, int sub, int step) {
         if (heap_ptr(hand) && hand + m.read32(hand + 0x8C) == level) {   // the knife and what is thrown: with Leon's own animations
             high = hand + m.read32(hand + 0x20C);
             low = hand + m.read32(hand + 0x214);
-        } else if (!knife && std::fabs(arms_pitch(false)) > 0.1f && heap_ptr(own) && weapon_forms(m.read8(g + nj::runtime::pg(0x4FB0)), f) &&
+        } else if (!knife && std::fabs(aim) > 0.1f && heap_ptr(own) && weapon_forms(m.read8(g + nj::runtime::pg(0x4FB0)), f) &&
                    own + m.read32(own + f.raise) == level) {
             pose = own + m.read32(own + f.middle);
             high = own + m.read32(own + f.high);
@@ -997,9 +1064,15 @@ void nj_aim_raise_mouse(GuestCpu& cpu, bool raising, bool drop) {
     if ((int32_t)m.read32(m.read32(kPSys)) < 0)
         d = -d;
     if (d != 0.0f) {
-        const float t = std::fmin(1.0f, std::fmax(-1.0f, m.read_f32(kM3r) + d));
+        const bool knife = own_camera() && m.read8(pl + 0xFD) == 0xB && m.read8(pl + 0xFE) == 0;   // its arms get there little by little
+        const float t = std::fmin(1.0f, std::fmax(-1.0f, (knife ? g_view : m.read_f32(kM3r)) + d));
+        if (knife)
+            g_view = t;
         m.write_f32(kM3r, t);
         m.write_f32(kM3r + 4, t);
+        const uint32_t wep = m.read32(pl + 0x788);
+        if (own_camera() && heap_ptr(wep))
+            m.write_f32(wep + 0x28, t * kPi / 2.0f);   // what the hand goes back to when nothing moves
     }
 }
 
@@ -1135,10 +1208,14 @@ void nj_wii_getMarkerPos(GuestCpu& cpu, GuestFn orig) {
 // camera, qui ne s'incline qu'au stick, au bord ou vers le point garde.
 void nj_wii_getPitch(GuestCpu& cpu, GuestFn orig) {
     orig(cpu);
-    if (!pointer_active() || now_ms() - g_pose_ms > 150)
-        return;
     auto& m = cpu.mmu;
     const uint32_t pl = m.read32(kPPL);
+    // The knife: m3r is still that of the last time in the first picture, and the arms take some to get there.
+    if (!nj::runtime::shoulder::enabled() && nj::runtime::game_version() == nj::runtime::GameVersion::Usa && heap_ptr(pl) &&
+        m.read8(pl + 0xFC) == 0 && m.read8(pl + 0xFD) == 0xB && m.read8(pl + 0xFE) == 0)
+        cpu.fpr[1] = cpu.ps1[1] = g_view;
+    if (!pointer_active() || now_ms() - g_pose_ms > 150)
+        return;
     if (!heap_ptr(pl) || m.read8(pl + 0xFC) != 0 || m.read8(pl + 0xFD) != 6 || m.read8(pl + 0xFE) == 3)
         return;
     cpu.fpr[1] = cpu.ps1[1] = g_stick_pitch;

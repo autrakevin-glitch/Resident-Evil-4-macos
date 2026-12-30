@@ -59,6 +59,8 @@ void pad_read(GuestCpu& cpu, input::PadState& pad) {
     const bool held = m.read32(kKey + 0x14) & kAim;
     const float frame = m.read_f32(pl + kFrame);
 
+    ::nj_aim_from_view(cpu);
+
     // A scope has a camera of its own, which only listens to the stick.
     const uint32_t scope = m.read32(kCamCtrl + kScope);
     const bool lens = gun || (own && routine == 6 && (arm == 0xD || arm == 0x2E));   // the rocket launchers have one too
@@ -67,9 +69,11 @@ void pad_read(GuestCpu& cpu, input::PadState& pad) {
     s_scoped.store(scoped, std::memory_order_relaxed);
     // It starts level: it goes on from where the camera over the shoulder looked, and that one from where the scope did. Down is positive.
     static bool s_scope_seen = false;
-    const bool seen = lens && shoulder::enabled() && m.read8(kCamCtrl + kMode) == kInScope && heap_ptr(scope);
-    if (seen && s_scope_seen) shoulder::set_pitch(-m.read_f32(scope + 0x114));
-    else if (seen) m.write_f32(scope + 0x114, std::clamp(-shoulder::pitch(), m.read_f32(scope + 0x120), m.read_f32(scope + 0x12C)));
+    const bool seen = lens && m.read8(kCamCtrl + kMode) == kInScope && heap_ptr(scope);
+    // With the laser, from the height of the arms (1.19 rad for the whole of m3r, measured).
+    const float look = shoulder::enabled() ? shoulder::pitch() : 1.19f * m.read_f32(GameAddr{0x8027692C});
+    if (seen && s_scope_seen && shoulder::enabled()) shoulder::set_pitch(-m.read_f32(scope + 0x114));
+    else if (seen && !s_scope_seen) m.write_f32(scope + 0x114, std::clamp(-look, m.read_f32(scope + 0x120), m.read_f32(scope + 0x12C)));
     s_scope_seen = seen;
 
     // The hand. Step 0 puts the weapon back to where the camera looks: what comes before it waits for step 1. The knife stays deaf for the

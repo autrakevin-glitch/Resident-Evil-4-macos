@@ -167,20 +167,33 @@ void hud_circle(const Ctx &c, ImVec2 m, float r) {
     c.dl->AddCircle(m, r, col(255, 255, 255), 32, hud_w(c));
 }
 
+int s_laser_color = 0;
+float s_laser_op = 1.0f;
+ImU32 laser_col(int alpha) {
+    static const int rgb[5][3] = {{255, 34, 26}, {255, 255, 255}, {70, 255, 90}, {70, 235, 255}, {255, 225, 60}};
+    const int *q = rgb[std::clamp(s_laser_color, 0, 4)];
+    return col(q[0], q[1], q[2], (int)(alpha * s_laser_op));
+}
+
 void laser(const Ctx &c, ImVec2 from, ImVec2 to) {
-    c.dl->AddLine(from, to, col(220, 20, 16, 40), 7.0f * c.dp);
-    c.dl->AddLine(from, to, col(255, 40, 30, 150), 1.6f * c.dp);
-    for (int i = 3; i >= 1; --i) c.dl->AddCircleFilled(to, 3.0f * c.dp * i, col(255, 30, 24, 50 + 30 * (3 - i)), 16);
-    c.dl->AddCircleFilled(to, 2.2f * c.dp, col(255, 220, 200), 12);
+    c.dl->AddLine(from, to, laser_col(40), 7.0f * c.dp);
+    c.dl->AddLine(from, to, laser_col(150), 1.6f * c.dp);
+    for (int i = 3; i >= 1; --i) c.dl->AddCircleFilled(to, 3.0f * c.dp * i, laser_col(50 + 30 * (3 - i)), 16);
+    c.dl->AddCircleFilled(to, 2.2f * c.dp, col(255, s_laser_color ? 255 : 220, s_laser_color ? 255 : 200, (int)(255 * s_laser_op)), 12);
 }
 
 }  // namespace
+
+void laser_look(int color, float opacity) {
+    s_laser_color = color;
+    s_laser_op = opacity;
+}
 
 // what : 0 « Aim with » (le mode choisi), 1 « Stick aim speed » (deux points : la vitesse d'origine et la vitesse choisie, avec la meme entree du stick),
 // 2 « Aim camera » (cam 0 : la camera suit le viseur ; 1 : elle reste fixe).
 // Visee : le pistolet (icone Aim de l'atlas), le laser rouge, le curseur de visee de l'atlas (pointeur libre), le vrai stick du jeu.
 // what : 0 « Aim with » (le mode choisi), 1 « Stick aim speed » (deux points : vitesse d'origine et vitesse choisie, meme entree du stick),
-// 2 « Aim camera » (cam 0 : la camera suit le viseur ; 1 : elle reste fixe).
+// 2 « Aim camera » (cam 0 : la camera suit le viseur ; 1 : elle reste fixe), 3 the laser alone.
 void aim_demo(const Ctx &c, int mode, int speed, int what, int cam) {
     ImDrawList *dl = c.dl;
     const float w = c.b.x - c.a.x, h = c.b.y - c.a.y, tt = (float)c.t;
@@ -214,7 +227,7 @@ void aim_demo(const Ctx &c, int mode, int speed, int what, int cam) {
         if (have_atlas) atlas_cell(c, 46, g, h * 0.15f, col(255, 255, 255, 230));
         text(c, ImVec2(g.x + 12 * c.dp, g.y - 20 * c.dp), c.cream, c.tr("Original"), tsz(c, 0.75f));
     }
-    for (int i = 6; i >= 1; --i) dl->AddCircleFilled(pos(tt - i * 0.05f, main_reach), 2.0f * c.dp, col(255, 40, 30, 40 + (6 - i) * 10), 8);
+    for (int i = 6; i >= 1; --i) dl->AddCircleFilled(pos(tt - i * 0.05f, main_reach), 2.0f * c.dp, laser_col(40 + (6 - i) * 10), 8);
     laser(c, muzzle, dot);
     if (have_atlas) {
         if (what == 2 || (what == 0 && mode != 1)) atlas_cell(c, 46, dot, h * 0.17f, col(255, 255, 255, 235));   // pointeur libre : le curseur de visee

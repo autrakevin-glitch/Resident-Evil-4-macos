@@ -71,7 +71,50 @@ void laser_line(uint32_t at) {
     s_wants_at = false;
 }
 
+// The line and the dot are two effects (cEsp, 0x150 bytes, in the array of the effect system) made again for each picture of the game, always
+// before it reads the pad: +0x0C bit 0 in use, +0x0D kind (0x19: a line, to +0xF8), +0x2C place, +0x80 colour as bytes, +0x84 the same as
+// floats (0..255), which is what is drawn. Enemies' lasers and the other red lights are not made by drawLaserSight: only what is on the line
+// it has just worked out is touched.
+static void laser_look(GuestCpu& cpu) {
+    const auto& cf = Config::get();
+    if (enabled() || (cf.laser_color == 0 && cf.laser_opacity >= 100) || game_version() != GameVersion::Usa) return;
+    MMU& m = cpu.mmu;
+    constexpr uint32_t kFrom = 0x802185E8, kTo = 0x802185F4;   // statics of drawLaserSight: both ends
+    const uint32_t work = m.read32(cpu.gpr[13] - 0x6740);
+    if (!heap_ptr(work)) return;
+    const uint32_t list = m.read32(work + 0x10000 - 0x3AB4), n = m.read32(work + 0x10000 - 0x3AAC);
+    if (!heap_ptr(list) || n > 4096) return;
+    static const float rgb[5][3] = {{1, 0, 0}, {1, 1, 1}, {0.27f, 1, 0.35f}, {0.27f, 0.92f, 1}, {1, 0.88f, 0.24f}};
+    const float op = cf.laser_opacity / 100.0f;
+    for (uint32_t i = 0; i < n; ++i) {
+        const uint32_t e = list + i * 0x150;
+        if (!(m.read8(e + 0x0C) & 1)) continue;
+        const auto same = [&](uint32_t a, uint32_t b) { return m.read32(a) == m.read32(b) && m.read32(a + 4) == m.read32(b + 4) && m.read32(a + 8) == m.read32(b + 8); };
+        const bool line = m.read8(e + 0x0D) == 0x19 && same(e + 0x2C, kFrom) && same(e + 0xF8, kTo), 
+                   // Sparks where a bullet has just hit are in the same place: the dot is the plain one with these flags.
+                   dot = m.read8(e + 0x0D) == 0 && m.read32(e) == 0x00010000 && m.read32(e + 4) == 0 && same(e + 0x2C, kTo);
+        if (!line && !dot) continue;
+        static struct { uint32_t at, bytes; } done[2];   // the same one again, if the game reads the pad twice for one picture
+        if (done[dot].at == e && done[dot].bytes == m.read32(e + 0x80)) continue;
+        float c[4];
+        for (int k = 0; k < 4; ++k) c[k] = m.read_f32(e + 0x84 + k * 4);
+        if (cf.laser_color) {
+            const float top = std::max({c[0], c[1], c[2]});
+            for (int k = 0; k < 3; ++k) c[k] = top * rgb[cf.laser_color][k];
+        }
+        c[3] *= op;
+        uint32_t bytes = 0;
+        for (int k = 0; k < 4; ++k) {
+            m.write_f32(e + 0x84 + k * 4, c[k]);
+            bytes = bytes << 8 | (uint32_t)std::clamp(c[k], 0.0f, 255.0f);
+        }
+        m.write32(e + 0x80, bytes);
+        done[dot] = {e, bytes};
+    }
+}
+
 void pad_read(GuestCpu& cpu) {
+    laser_look(cpu);
     const uint32_t obj = s_obj;
     s_obj = 0;
     s_wants_at = false;

@@ -224,6 +224,10 @@ void Config::load(const std::string &path) {
   within("sway", crosshair_sway, 0, 3);
   if (auto v = ch["notice"].value<bool>()) crosshair_notice = *v;
 
+  auto la = t["laser"];
+  if (auto v = la["color"].value<int64_t>()) laser_color = (int)std::clamp<int64_t>(*v, 0, 4);
+  if (auto v = la["opacity"].value<int64_t>()) laser_opacity = (int)std::clamp<int64_t>(*v, 10, 100);
+
   auto wa = t["wii_aiming"];
   if (auto v = wa["sensitivity"].value<double>(); v && *v > 0) wii_sensitivity = (float)*v;
   if (auto v = wa["edge_turn"].value<bool>()) wii_edge_turn = *v;

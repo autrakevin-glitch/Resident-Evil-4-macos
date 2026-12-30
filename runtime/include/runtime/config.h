@@ -63,6 +63,10 @@ class Config {
   int crosshair_sway = 2;      // the hand while aiming: 0 still, 1 low, 2 normal, 3 high
   bool crosshair_notice = false;   // the notice about its camera has been answered
 
+  // laser of the weapons, without the crosshair ([laser])
+  int laser_color = 0;         // 0 red, the game's own; 1 white, 2 green, 3 cyan, 4 yellow
+  int laser_opacity = 100;     // %
+
   // visee Wii ([wii_aiming], reprise de wii_aiming.ini du mod UHD)
   float wii_sensitivity = 1.0f;    // vitesse du curseur
   bool wii_edge_turn = false;      // ce qui depasse le bord tourne Leon (coupe : sans les reglages

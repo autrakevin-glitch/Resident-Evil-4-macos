@@ -28,6 +28,7 @@ struct Ctx {
 };
 
 // Visee et vibration : dessinees dans le style du HUD (image assombrie rouge, contour blanc a liseré noir, laser rouge) avec le vrai stick du jeu.
+void laser_look(int color, float opacity);   // of the laser in aim_demo: Config laser_color, 0..1
 void aim_demo(const Ctx &c, int mode, int speed, int what, int cam);   // mode 0 pointeur, 1 stick, 2 souris ; speed 0..2 ; what 0 mode, 1 vitesse, 2 camera
 void vibration(const Ctx &c, int level);                            // 0 non, 1 legere, 2 forte
 // Boutons tactiles : le rendu exact du jeu (touch_source.cpp, emit des boutons) : lentille, icone teintee, cerclage ; memes positions

@@ -354,6 +354,7 @@ void save_config(SDL_Window *window) {
                                       {"opacity", std::to_string(cf.crosshair_opacity)}, {"sway", std::to_string(cf.crosshair_sway)},
                                       {"notice", cf.crosshair_notice ? "true" : "false"}});
     }
+    write_section("[laser]", {{"color", std::to_string(Config::get().laser_color)}, {"opacity", std::to_string(Config::get().laser_opacity)}});
     write_section("[player]", {{"character", std::to_string(g_character)}});
     write_section("[meta]", {{"settings_version", std::to_string(kSettingsVersion)}});
     write_section("[touch_layout]", nj::runtime::input::layout_export());
@@ -1461,6 +1462,11 @@ void menu_frame(SDL_Window *window) {
                     }
                     slider(c, "Crosshair size", cf.crosshair_size, 50, 200, 10, "100 is the usual size.");
                     slider(c, "Crosshair opacity", cf.crosshair_opacity, 20, 100, 10, "Lower is more transparent.");
+                } else if (g_aim_mode != 0) {   // the Wii pointer has no laser
+                    static const char *const la_names[] = {N_("Red"), N_("White"), N_("Green"), N_("Cyan"), N_("Yellow")};
+                    static const int la_values[] = {0, 1, 2, 3, 4};
+                    choice(c, "Laser color", cf.laser_color, la_names, la_values, 5, "Of the line and the dot of your weapons. Red is the original. Other lights and the enemies' lasers do not change.");
+                    slider(c, "Laser opacity", cf.laser_opacity, 10, 100, 10, "Of the line and the dot of your weapons. 100 is the original; lower is more transparent.");
                 }
             }
             static const char *const dbg_names[] = {N_("Off"), N_("On (next launch)")};
@@ -1608,6 +1614,9 @@ void menu_frame(SDL_Window *window) {
                     k.dl->AddRectFilled(k.a, k.b, IM_COL32(46, 44, 42, 255));
                     if (Config::get().crosshair) crosshair_draw(k.dl, ImVec2((k.a.x + k.b.x) * 0.5f, (k.a.y + k.b.y) * 0.5f), (k.b.y - k.a.y) * 6.0f, std::fmod(k.t, 3.0) > 2.0);
                 });
+            pv::laser_look(Config::get().laser_color, Config::get().laser_opacity / 100.0f);
+            for (const char *o : {"Laser color", "Laser opacity"})
+                attach("Controls", o, 0.62f, [](const pv::Ctx &k) { pv::aim_demo(k, 2, 0, 3, 0); });
             attach("Controls", "Vibration", 0.5f, [](const pv::Ctx &k) { pv::vibration(k, g_haptics); });
             const float sw = (float)dw, sh = (float)dh;
             for (const char *o : {"Aspect ratio", "Screen fit", "Picture ratio"})
@@ -1678,7 +1687,7 @@ void menu_frame(SDL_Window *window) {
             // inversee, vibration, couteau rapide) + icones et manette branchee ; le tactile et la visee ont leur rubrique
             // (colonne Nightjar) ; le mode debug va dans Rapport.
             static const char *const kTouch[] = {"Button look", "Opacity", "Action button", "Layout", "Lock style", "Touch controls", "Button animation", "Button size", "Edit touch layout"};
-            static const char *const kAim[] = {"Aim speed-up", "Crosshair", "Show crosshair", "Crosshair sway", "Crosshair shape", "Crosshair color", "Crosshair size", "Crosshair opacity", "Aim with", "Stick aim speed", "Aim camera"};
+            static const char *const kAim[] = {"Aim speed-up", "Crosshair", "Show crosshair", "Crosshair sway", "Crosshair shape", "Crosshair color", "Crosshair size", "Crosshair opacity", "Laser color", "Laser opacity", "Aim with", "Stick aim speed", "Aim camera"};
             (void) N_("Aim and Wii controls");   // cles de traduction des rubriques et de l'indication de defilement (rmenu)
             (void) N_("The game");
             (void) N_("%d more settings");

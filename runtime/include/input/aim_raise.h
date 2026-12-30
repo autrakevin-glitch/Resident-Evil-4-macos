@@ -21,4 +21,5 @@ void pad_read(GuestCpu& cpu, input::PadState& pad);   // game's thread, at each 
 void nj_aim_scope_mouse(nj::runtime::GuestCpu& cpu, uint32_t scope);              // the hand's movement, for the camera of the scope
 bool nj_aim_gun(int weapon);                                                    // hle/wii_aim.cpp: a firearm, not something to throw
 void nj_aim_raise_mouse(nj::runtime::GuestCpu& cpu, bool raising, bool drop);   // the hand's movement since the last call
+void nj_aim_from_view(nj::runtime::GuestCpu& cpu);   // the cameras of the game: the weapon starts from where they look
 void nj_aim_shoulder_arms(nj::runtime::GuestCpu& cpu, int sub, int step);   // the camera over the shoulder: the arms go up to where it looks

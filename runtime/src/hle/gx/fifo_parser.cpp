@@ -86,6 +86,8 @@ using NjSharedMutex = std::shared_mutex;
 #include <unordered_map>
 #include <unordered_set>
 #include <mutex>
+#include <condition_variable>
+#include <iterator>
 #include <algorithm>
 #include <deque>
 
@@ -979,6 +981,7 @@ struct CachedList {
     std::vector<GxOp> cmds;
     std::shared_ptr<ListSnap> snap;   // nul tant que la liste n'a pas servi deux fois
     uint32_t hits = 0, cool = 0, strikes = 0;   // cool : rappels a laisser passer apres une invalidation
+    uint32_t last = 0;   // image du jeu du dernier appel
     std::shared_ptr<const ListMesh> mesh;      // liste compilee (V2, NJ_PULL=1) ; nul si non compilable
     bool mesh_tried = false;
 };
@@ -1313,6 +1316,21 @@ void DlStatDump(unsigned frame) {
     for (auto& v : sizes_hist) v = 0;
 }
 
+// Lists of effects (blood, fire, smoke) get a new address again and again, and with enemies around they filled the 512 places every second. All of
+// them were then thrown away, also those of the room, which was read and decoded again in one picture (45 ms on an M1: a stall every second during a
+// fight). Now only those that have not been called for a while go. NJ_LISTCLEAR=1: as before.
+static void tidy_lists(uint32_t now) {
+    static const bool all = NJ_ENV("NJ_LISTCLEAR") != nullptr;
+    static size_t most = 512;
+    if (s_lists.size() <= (all ? 512 : most)) return;
+    if (all || s_lists.size() > 8192) {
+        s_lists.clear();
+        return;
+    }
+    for (auto it = s_lists.begin(); it != s_lists.end();) it = now - it->second.last > 30 ? s_lists.erase(it) : std::next(it);
+    most = std::max<size_t>(512, s_lists.size() + 256);
+}
+
 static void expand_list(uint32_t addr, uint32_t size,
                               std::vector<GxOp>& commands, int depth) {
     const uint32_t phys = addr & 0x1FFFFFFF;
@@ -1352,6 +1370,7 @@ static void expand_list(uint32_t addr, uint32_t size,
             const size_t first = commands.size();
             commands.reserve(first + it->second.cmds.size());
             const uint32_t pframe = (uint32_t)g_fl_xfb_copies.load(std::memory_order_relaxed);
+            it->second.last = pframe;
             for (const GxOp& cached : it->second.cmds) {
                 commands.push_back(cached);
                 commands.back().pull_frame = pframe;
@@ -1366,8 +1385,11 @@ static void expand_list(uint32_t addr, uint32_t size,
             parse_stream(bytes, off, parsed, depth + 1);
             --xfshadow::in_list;
             if (dlstat::on()) dlstat::note(parsed.data(), parsed.size());
-            if (s_lists.size() > 512) s_lists.clear();
-            s_lists[key] = {state, content, parsed};
+            const uint32_t now = (uint32_t)g_fl_xfb_copies.load(std::memory_order_relaxed);
+            tidy_lists(now);
+            CachedList& kept = s_lists[key];
+            kept = {state, content, parsed};
+            kept.last = now;
             if (k2 && mesh_call(k2, &parsed, commands)) {   // compilee des la premiere analyse (peaux : jamais en cache)
                 g_prof_dl_us += gxprof_us_since(t0);
                 return;
@@ -1654,24 +1676,72 @@ static void retire(std::shared_ptr<const Entry> e) {   // sous mtx exclusif
     slots[p->slot].compare_exchange_strong(p, nullptr, std::memory_order_release);
     retired_cur.push_back(std::move(e));
 }
+// Giving back the memory of a thousand shapes takes longer than finding them, and the picture was waiting for it: another thread does it.
+static void free_elsewhere(std::vector<std::shared_ptr<const Entry>>& v) {
+    if (v.size() < 64) {
+        v.clear();
+        return;
+    }
+    struct Bin {
+        std::mutex m;
+        std::condition_variable cv;
+        std::vector<std::shared_ptr<const Entry>> todo;
+    };
+    static Bin* const bin = [] {   // never destroyed: the thread lives as long as the program
+        Bin* b = new Bin;
+        std::thread([b] {
+            std::vector<std::shared_ptr<const Entry>> mine;
+            for (;;) {
+                {
+                    std::unique_lock<std::mutex> lk(b->m);
+                    b->cv.wait(lk, [b] { return !b->todo.empty(); });
+                    mine.swap(b->todo);
+                }
+                mine.clear();
+            }
+        }).detach();
+        return b;
+    }();
+    {
+        std::lock_guard<std::mutex> lk(bin->m);
+        bin->todo.insert(bin->todo.end(), std::make_move_iterator(v.begin()), std::make_move_iterator(v.end()));
+    }
+    bin->cv.notify_one();
+    v.clear();
+}
 // The bent shapes of the characters are new in every picture and fill the cache in two or three seconds. It was then emptied at once, and all
-// of the room decoded again in one picture (15 ms on an M1, a picture lost). Now a few places are looked at after each batch, and only what
-// was used once (0.3 s) or not for a while (3 s) goes. NJ_DCSWEEP=0: as before.
+// of the room decoded again in one picture (15 to 40 ms on an M1, pictures lost). Now a few places are looked at after each batch, and a shape
+// goes the sooner the less it has served: for less than a second 1.5 s, longer a minute (the room, also behind the camera). Most are of no use
+// after their picture (50 000 a second when some enemies are around): those wait in a line and go after 0.3 s. NJ_DCSWEEP=0: as before.
+struct Newcomer { uint64_t key; uint32_t serial, made; };
+static std::deque<Newcomer> newcomers;   // sous mtx exclusif
 static void sweep() {   // sous mtx exclusif
     static const bool on = [] { const char* e = NJ_ENV("NJ_DCSWEEP"); return !(e && e[0] == '0'); }();
     static size_t at = 0;
     static std::chrono::steady_clock::time_point last;
     static std::vector<uint64_t> gone;
     const auto now = std::chrono::steady_clock::now();
-    if (!on || map.size() < 12000 || now - last < std::chrono::milliseconds(4)) return;   // several batches in a picture
+    if (!on || now - last < std::chrono::milliseconds(4)) return;   // several batches in a picture
     last = now;
     const uint32_t t = clock.load(std::memory_order_relaxed);
+    for (; !newcomers.empty() && t - newcomers.front().made > 2; newcomers.pop_front()) {
+        const auto it = map.find(newcomers.front().key);
+        if (it == map.end() || it->second->serial != newcomers.front().serial || it->second->used.load(std::memory_order_relaxed) != it->second->made) continue;
+        retire(std::move(it->second));
+        map.erase(it);
+    }
     const size_t places = map.bucket_count();
     gone.clear();
-    for (size_t k = 0; k < 2048 && k < places; ++k) {
+    const size_t size = map.size();
+    const uint32_t brief = size > 45000 ? 5 : 15, room = size > 45000 ? 50 : 600;
+    const size_t look = size > 30000 ? 6144 : size > 12000 ? 2048 : 0;
+    for (size_t k = 0; k < look && k < places; ++k) {
         if (at >= places) at = 0;
         for (auto it = map.begin(at), end = map.end(at); it != end; ++it)
-            if (const uint32_t u = it->second->used.load(std::memory_order_relaxed); t - u > (u == it->second->made ? 3u : 30u)) gone.push_back(it->first);
+        {
+            const uint32_t u = it->second->used.load(std::memory_order_relaxed), served = u - it->second->made;
+            if (t - u > (served == 0 ? 3u : served < 10 ? brief : room)) gone.push_back(it->first);
+        }
         ++at;
     }
     for (const uint64_t k : gone) {
@@ -1827,7 +1897,7 @@ void DecodeEpochAdvance() {
         v.clear();
     }
     std::unique_lock<NjSharedMutex> lk(deccache::mtx);
-    deccache::retired_prev.clear();   // retirees avant le lot qui vient de finir : plus personne ne les tient
+    deccache::free_elsewhere(deccache::retired_prev);   // retirees avant le lot qui vient de finir : plus personne ne les tient
     deccache::retired_prev.swap(deccache::retired_cur);
     deccache::clock.store((uint32_t)(std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count() / 100),
                           std::memory_order_relaxed);
@@ -2767,9 +2837,10 @@ void DecodeDraw(GxOp& c) {
         e->verts = std::make_shared<const std::vector<GxVertex>>(c.vertices);
         e->geom_hash = c.geom_hash;
         std::unique_lock<NjSharedMutex> lk(deccache::mtx);
-        if (deccache::map.size() > 60000) {
+        if (deccache::map.size() > 90000) {
             for (auto& kv : deccache::map) deccache::retire(std::move(kv.second));
             deccache::map.clear();
+            deccache::newcomers.clear();
         }
         e->dkey = dkey;
         e->made = deccache::clock.load(std::memory_order_relaxed);
@@ -2779,6 +2850,7 @@ void DecodeDraw(GxOp& c) {
         const deccache::Entry* raw_e = e.get();
         auto& place = deccache::map[dkey];
         if (place) deccache::retire(std::move(place));
+        deccache::newcomers.push_back({dkey, e->serial, e->made});
         place = std::move(e);
         deccache::slots[raw_e->slot].store(raw_e, std::memory_order_release);
         r.dc_ref.v.store(((uint64_t)raw_e->serial << 16) | raw_e->slot, std::memory_order_relaxed);

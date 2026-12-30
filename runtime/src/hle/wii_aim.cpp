@@ -45,6 +45,7 @@
 #include "runtime/env.h"
 #include "runtime/log.h"
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
@@ -637,6 +638,12 @@ float g_reach[3];                          // what the crosshair was over at the
 
 float pitch_to_arms(float p) { return (p + 0.023f) / 1.19f; }   // radians to m3r, measured (keep_point)
 
+// The knife works on what is at arm's length: it has gone all the way up or down before the view has, or it would pass over a man on the ground.
+float arms_pitch(bool knife) {
+    const float p = nj::runtime::shoulder::pitch();
+    return std::fmin(1.0f, std::fmax(-1.0f, knife ? p / 0.75f : pitch_to_arms(p) + g_arm_pitch));
+}
+
 bool shoulder_log() {
     static const bool on = NJ_ENV("NJ_SHOULDER_LOG") != nullptr;
     return on;
@@ -702,13 +709,8 @@ bool shoulder_lock_ctrl(GuestCpu& cpu) {
     const uint32_t g = m.read32(kPG), pl = m.read32(kPPL);
     if (!heap_ptr(g) || !heap_ptr(pl) || m.read8(pl + 0xFC) != 0)
         return false;
-    if (m.read8(pl + 0xFD) == 0xB) {       // the knife: the game's own routine, from where the view looks
-        const float t = std::fmin(1.0f, std::fmax(-1.0f, pitch_to_arms(sh::pitch())));
-        m.write_f32(kM3r, t);
-        m.write_f32(kM3r + 4, t);
-        return false;
-    }
-    if (m.read8(pl + 0xFD) != 6)
+    const bool knife = m.read8(pl + 0xFD) == 0xB;
+    if (!knife && m.read8(pl + 0xFD) != 6)
         return false;
     float spd, spd2;
     weapon_speeds(m.read8(g + nj::runtime::pg(0x4FB0)), m.read8(g + nj::runtime::pg(0x4FB1)), spd, spd2);
@@ -736,16 +738,16 @@ bool shoulder_lock_ctrl(GuestCpu& cpu) {
     if (yaw != 0.0f || up != 0.0f)
         sh::turn(cpu, yaw, 1.19f * up);
 
-    const float arms = std::fmin(1.0f, std::fmax(-1.0f, pitch_to_arms(sh::pitch()) + g_arm_pitch));
+    const float arms = arms_pitch(knife), side = knife ? 0.0f : g_arm_yaw;   // the knife has no line to be led by
     m.write_f32(kM3r, arms);
     m.write_f32(kM3r + 4, arms);
-    m.write_f32(pl + 0x400, g_arm_yaw);
+    m.write_f32(pl + 0x400, side);
     cpu.gpr[3] = kMot3;
     cpu.fpr[1] = cpu.ps1[1] = arms;
     call(cpu, kFnMot3Move);
     const uint32_t waist = m.read32(pl + 0x790);
     if (heap_ptr(waist))
-        m.write_f32(waist + 4, m.read_f32(waist + 4) * 0.6f + g_arm_yaw * 0.4f);
+        m.write_f32(waist + 4, m.read_f32(waist + 4) * 0.6f + side * 0.4f);
     return true;
 }
 
@@ -862,6 +864,118 @@ void nj_aim_scope_mouse(GuestCpu& cpu, uint32_t scope) {
 
 bool nj_aim_gun(int weapon) { return pointer_weapon(weapon) || weapon == 9 || weapon == 0xA; }
 
+// Where the file of a weapon (Global + 0x44) keeps its raise, and the pose it is held in: middle, high and low. As the weapon's own module
+// reads them.
+struct Forms {
+    uint32_t raise, middle, high, low;
+    bool still = false;                    // a scoped rifle: the forms are those of its shot, whose first picture is the pose
+};
+bool weapon_forms(int wep, Forms& f) {
+    switch (wep) {
+    case 1: case 2: case 3: case 4: case 5: case 6: case 15: case 18: case 38: case 43: case 44: f = {0x88, 0x98, 0x9C, 0xA0}; return true;
+    case 7: case 8: case 33: f = {0x60, 0x68, 0x80, 0x88}; return true;
+    case 9: case 10: case 21: case 24: case 31: case 32: case 40: case 47: f = {0x50, 0x58, 0x64, 0x68, true}; return true;
+    case 11: case 12: case 20: case 27: case 29: case 39: f = {0x68, 0x6C, 0x7C, 0x84}; return true;
+    case 13: case 46: f = {0x60, 0x3C, 0x48, 0x50}; return true;
+    case 14: case 25: f = {0x48, 0x4C, 0x5C, 0x64}; return true;
+    case 17: f = {0x44, 0x48, 0x5C, 0x64}; return true;
+    case 19: case 30: case 41: case 42: case 45: f = {0x3C, 0x44, 0x50, 0x5C}; return true;
+    case 28: f = {0x7C, 0x84, 0x90, 0x9C}; return true;
+    default: return false;
+    }
+}
+constexpr uint32_t kFnMot3Set = 0x8013F958;   // cMot3::set on the USA disc, the only one the camera over the shoulder knows
+
+// The camera over the shoulder may already look up or down when the weapon is raised. The game starts every raise level (its own camera is
+// level then), with one single form, and only corrects the arms once the weapon is up: they went the wrong way first. The knife gets the
+// high and low forms of the pose it ends in, and is followed through the slash too: the blade cuts where it is seen. The raise of a gun leads
+// the hands and its pose turns the arms, which do not mix: when the view is tilted, he goes straight to the pose, in the same time.
+void nj_aim_shoulder_arms(GuestCpu& cpu, int sub, int step) {
+    auto& m = cpu.mmu;
+    const uint32_t pl = m.read32(kPPL), g = m.read32(kPG);
+    if (!nj::runtime::shoulder::active() || !heap_ptr(pl) || !heap_ptr(g))
+        return;
+    const bool knife = m.read8(pl + 0xFD) == 0xB;
+    if (step == 0 || !(sub == 0 || (knife && (sub == 2 || (sub == 1 && step == 4)))))
+        return;
+    // cMot3: the model, what it was last given, the form in the middle, the high one, the low one; its own animation at +0x18.
+    if (m.read32(kMot3) != pl || m.read32(pl + 0x2A8) != kMot3 + 0x18)
+        return;
+    float to = arms_pitch(knife);
+    if (sub == 0 && knife)
+        to *= std::fmin(1.0f, (m.read_f32(pl + 0x290) + 1.0f) / 8.0f);
+    m.write_f32(kM3r, to);
+    m.write_f32(kM3r + 4, to);
+    const uint32_t level = m.read32(kMot3 + 8);
+    uint32_t pose = 0, high = 0, low = 0;
+    static float s_still = -1.0f;          // how far the raise would be; under 0: it goes on by itself
+    if (sub == 0 && m.read32(kMot3 + 0xC) == level && m.read32(kMot3 + 0x10) == level) {
+        const uint32_t hand = m.read32(g + 0x50), own = m.read32(g + 0x44);
+        Forms f;
+        if (heap_ptr(hand) && hand + m.read32(hand + 0x8C) == level) {   // the knife and what is thrown: with Leon's own animations
+            high = hand + m.read32(hand + 0x20C);
+            low = hand + m.read32(hand + 0x214);
+        } else if (!knife && std::fabs(arms_pitch(false)) > 0.1f && heap_ptr(own) && weapon_forms(m.read8(g + nj::runtime::pg(0x4FB0)), f) &&
+                   own + m.read32(own + f.raise) == level) {
+            pose = own + m.read32(own + f.middle);
+            high = own + m.read32(own + f.high);
+            low = own + m.read32(own + f.low);
+            s_still = f.still ? 0.0f : -1.0f;
+        }
+        if (!heap_ptr(high) || !heap_ptr(low))
+            return;
+    }
+    const auto gpr = cpu.gpr;
+    const auto fpr = cpu.fpr;
+    const auto ps1 = cpu.ps1;
+    const auto cr = cpu.cr;
+    const uint32_t xer = cpu.xer, fpscr = cpu.fpscr, ctr = cpu.ctr, pc = cpu.pc, lr = cpu.lr;
+    if (pose) {
+        const uint16_t frames = m.read16(pl + 0x294);
+        const uint32_t sp = (cpu.gpr[1] - 0x40) & ~0xFu;
+        cpu.gpr[1] = sp;
+        cpu.gpr[3] = kMot3;
+        cpu.gpr[4] = pl;
+        cpu.gpr[5] = pose;
+        cpu.gpr[6] = high;
+        cpu.gpr[7] = low;
+        cpu.gpr[8] = 0;
+        cpu.gpr[9] = 6;                    // pictures to get there from where he is
+        cpu.gpr[10] = 0;
+        m.write32(sp + 8, 4);
+        m.write32(sp + 12, 0);
+        call(cpu, kFnMot3Set);
+        cpu.gpr = gpr;
+        m.write16(pl + 0x294, frames);     // some weapons are up when the raise is over
+        if (s_still >= 0.0f)
+            m.write_f32(pl + 0x298, 0.0f), m.write_f32(kMot3 + 0x18 + 0xC0, 0.0f);
+    } else if (s_still >= 0.0f && !knife && m.read_f32(pl + 0x298) == 0.0f) {
+        s_still += nj::runtime::Config::get().aim_raise_fast ? 3.0f : 1.0f;
+        if (s_still >= (float)m.read16(pl + 0x294) - 2.0f) {
+            m.write_f32(pl + 0x290, (float)m.read16(pl + 0x294) - 2.0f);
+            m.write_f32(pl + 0x298, 1.0f);
+            s_still = -1.0f;
+        }
+    }
+    if (high && !pose) {
+        m.write32(kMot3 + 0xC, high);
+        m.write32(kMot3 + 0x10, low);
+        m.write_f32(kMot3 + 4, to < 0.0f ? 1.0f : -1.0f);   // the other side: move() then starts the form it needs
+    }
+    cpu.gpr[3] = kMot3;
+    cpu.fpr[1] = cpu.ps1[1] = to;
+    call(cpu, kFnMot3Move);
+    cpu.gpr = gpr;
+    cpu.fpr = fpr;
+    cpu.ps1 = ps1;
+    cpu.cr = cr;
+    cpu.xer = xer;
+    cpu.fpscr = fpscr;
+    cpu.ctr = ctr;
+    cpu.pc = pc;
+    cpu.lr = lr;
+}
+
 // While the weapon goes up, PlWepLockCtrl does not run yet: the same movement is given to Leon's body and to the height of his arms
 // (m3r, which the animation of the raise reads), with the same speeds. Nothing is kept for later, so nothing jumps at the end.
 void nj_aim_raise_mouse(GuestCpu& cpu, bool raising, bool drop) {
@@ -891,7 +1005,7 @@ void nj_aim_raise_mouse(GuestCpu& cpu, bool raising, bool drop) {
 
 void nj_wii_PlWepLockCtrl(GuestCpu& cpu, GuestFn orig) {
     const uint32_t lr = cpu.lr;
-    if (now_ms() - g_knife_ms.load() < 100) {
+    if (!nj::runtime::shoulder::active() && now_ms() - g_knife_ms.load() < 100) {
         // NJ_KNIFE_STICK : la hauteur passe par le stick du jeu (sinon PlWepLockRand revient au
         // point memorise) ; repCtr a 6 : pas de rampe. La rotation reste directe.
         auto& m = cpu.mmu;

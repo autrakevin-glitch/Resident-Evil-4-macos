@@ -23,7 +23,7 @@ constexpr GameAddr kPPL{0x803159F4};   // cPlayer* pPL
 constexpr GameAddr kCamCtrl{0x80270604};
 constexpr GameAddr kFnCameraHit{0x80003CC0};   // cameraHitCheck(hit, normal, from, to): what stops the cameras of the game
 constexpr uint32_t kMode = 0x34;       // CameraControl: which camera; 10 is the one behind the shoulder (CameraQuasiFPS)
-constexpr uint8_t kBehind = 10;
+constexpr uint8_t kBehind = 10, kToScope = 17;   // 17: a scoped rifle on its way up, before its own camera
 constexpr uint32_t kSmooth = 0x60;     // CameraControl: its Camera, once smoothed; copied to pG + 0x74
 constexpr uint32_t kCam = 0x74, kProj = 0x64, kPos = 0xA4, kAt = 0xB0, kFovy = 0xC0, kUp = 0xC4, kBack = 0xD0, kRight = 0xDC;   // Camera
 constexpr uint32_t kPlace = 0x94, kRotY = 0xA4, kRoutine = 0xFC;
@@ -83,7 +83,9 @@ bool own_routine(MMU& m, uint32_t pl) {
 }
 
 bool wanted(MMU& m, uint32_t g, uint32_t pl) {
-    if (!enabled() || m.read8(kCamCtrl + kMode) != kBehind || !own_routine(m, pl) || m.read8(g + pg(0x4FB8)) == 1) return false;
+    const int mode = m.read8(kCamCtrl + kMode);
+    const bool rifle_up = mode == kToScope && m.read8(pl + kRoutine) == 0 && m.read8(pl + kRoutine + 1) == 6 && m.read8(pl + kRoutine + 2) == 0;
+    if (!enabled() || (mode != kBehind && !rifle_up) || !own_routine(m, pl) || m.read8(g + pg(0x4FB8)) == 1) return false;
     const input::Re4Context c = input::re4_context_read();
     return c.valid && c.mode == input::Re4Mode::Gameplay && c.player && !c.binoculars && !c.death && !c.title_menu && !c.changing_room;
 }

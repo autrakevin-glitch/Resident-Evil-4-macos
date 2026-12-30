@@ -5,6 +5,7 @@
 
 #include "input/bindings.h"
 #include "input/input_source.h"
+#include "input/shoulder_camera.h"
 #include "runtime/config.h"
 #include "runtime/cpu_context.h"
 #include "runtime/game_version.h"
@@ -60,15 +61,24 @@ void pad_read(GuestCpu& cpu, input::PadState& pad) {
 
     // A scope has a camera of its own, which only listens to the stick.
     const uint32_t scope = m.read32(kCamCtrl + kScope);
-    const bool scoped = gun && !raising && m.read8(kCamCtrl + kMode) == kInScope && heap_ptr(scope);
+    const bool lens = gun || (own && routine == 6 && (arm == 0xD || arm == 0x2E));   // the rocket launchers have one too
+    const bool scoped = lens && sub != 0 && m.read8(kCamCtrl + kMode) == kInScope && heap_ptr(scope);
     if (scoped && s_scoped.load(std::memory_order_relaxed)) ::nj_aim_scope_mouse(cpu, scope);
     s_scoped.store(scoped, std::memory_order_relaxed);
+    // It starts level: it goes on from where the camera over the shoulder looked, and that one from where the scope did. Down is positive.
+    static bool s_scope_seen = false;
+    const bool seen = lens && shoulder::enabled() && m.read8(kCamCtrl + kMode) == kInScope && heap_ptr(scope);
+    if (seen && s_scope_seen) shoulder::set_pitch(-m.read_f32(scope + 0x114));
+    else if (seen) m.write_f32(scope + 0x114, std::clamp(-shoulder::pitch(), m.read_f32(scope + 0x120), m.read_f32(scope + 0x12C)));
+    s_scope_seen = seen;
 
     // The hand. Step 0 puts the weapon back to where the camera looks: what comes before it waits for step 1. The knife stays deaf for the
     // rest of its animation (step 4), half a second more, and a scoped rifle until the scope is there.
     const bool deaf_rifle = gun && (arm == 9 || arm == 0xA) && sub == 1 && !scoped;
     s_lost = held && !weapon ? s_lost + 1 : 0;
     ::nj_aim_raise_mouse(cpu, (raising && step == 1) || (knife && sub == 1 && step == 4) || deaf_rifle, (!held && !weapon) || s_lost > 4);
+
+    if (knife || (own && routine == 6)) ::nj_aim_shoulder_arms(cpu, sub, step);
 
     // Fire. The game only looks at it once the weapon is up: a press during the raise stays down until then, for one shot.
     if ((m.read32(kKey + 0x1C) & kFire) && held && (raising || (own && routine <= 4 && s_lost <= 4))) s_kept = 45;

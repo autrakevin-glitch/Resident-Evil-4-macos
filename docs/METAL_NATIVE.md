@@ -12,7 +12,7 @@ The rest of the game knows the renderer through very little, which makes a secon
 
 | Piece | Today (OpenGL) | Native Metal |
 |---|---|---|
-| Game picture | `FrameRenderer::draw_frame(list of GxOp)` | same interface, `metal_native::make_renderer()` (empty for now) |
+| Game picture | `FrameRenderer::draw_frame(list of GxOp)` | same interface, `metal_native::make_renderer()` (done) |
 | Window and present | SDL GL context, `present_image` | `metal_native::begin / imgui / present` (done) |
 | Menus | ImGui GL backend | `ui_gpu`, which picks the backend (done) |
 | Textures | `texture_cache_gl.cpp` | decoding shared, upload and eviction behind a small interface |

@@ -10,15 +10,17 @@ Not affiliated with Capcom or Nintendo.
 Tested on an M1 MacBook Pro (8 GB) from a clean clone:
 
 - The runtime, recompiler (`njrecomp`), and generated game build successfully.
-- The game boots at 30 fps (its original frame rate) after selecting Disc 1.
-- Every action has its own key or mouse button, wheel and side buttons included; change them in **F10 > Keyboard and mouse**. Mouse aiming works for guns and the knife (USA retail disc).
-- Known issues: frame drops in crowded areas; keyboard/mouse button icons are not available yet.
-- Graphics: OpenGL 4.1 (default) or Metal. The Metal option goes through [ANGLE](https://chromium.googlesource.com/angle/angle) and needs step 6.
+- The game runs at its original 30 fps, with an optional 60 FPS mode (see [below](#60-fps-mode)).
+- Graphics: OpenGL 4.1 (default), native Metal, or Metal through [ANGLE](https://chromium.googlesource.com/angle/angle), chosen in **F10 > Display > Graphics API**. Native Metal is new and still being tested; it needs no extra download.
+- Keyboard and mouse: every action has its own key or mouse button (see [Controls](#controls)). Mouse aiming works for guns and the knife (USA retail disc).
+- Known issues: frame drops in crowded areas; on-screen prompts still show the GameCube buttons.
+
+Not tested yet: a full playthrough, the shop and the files screen with native Metal, Ashley's sections with the keyboard, and real gamepads with this version. The island (disc 2) was only reached by jumping to its rooms in a test build, not by playing up to it.
 
 <!-- NJ_PROGRESS -->
 ## Progress
 
-`██████████████░░░░░░` **9 of 13 goals (69%)**
+`███████████████░░░░░` **12 of 16 goals (75%)**
 
 This counts goals, not the effort each one takes.
 
@@ -32,13 +34,51 @@ This counts goals, not the effort each one takes.
 - [x] On-screen aim cursor
 - [x] Repository without game files
 - [x] Symbol list generator and step-by-step build guide
-- [x] Choice between OpenGL and Metal (Metal goes through ANGLE, it is not a native renderer)
+- [x] Choice between OpenGL and Metal through ANGLE
+- [x] Native Metal renderer, without OpenGL or ANGLE
+- [x] Optional 60 FPS mode with in-between pictures
 
 ### To do
 - [ ] Keyboard/mouse button icons
 - [ ] Fix frame drops in crowded areas
 - [ ] Test the guide on a brand-new Mac
 - [ ] Test a full playthrough
+
+## Controls
+
+Default keys. Each action takes up to two keys, mouse buttons or wheel notches; change them in **F10 > Keyboard and mouse**, which also has the mouse speed. They are saved in `input.ini`.
+
+| Action | Keys |
+|---|---|
+| Move | W A S D or arrows |
+| Run | Left Shift |
+| Quick turn | Q |
+| Interact | E |
+| Aim | Right mouse button |
+| Fire | Left mouse button |
+| Reload (while aiming) | R |
+| Knife (hold) | Space or middle mouse button |
+| Scope and binoculars zoom | Mouse wheel |
+| Command Ashley | F or first side button |
+| Inventory | Tab or I |
+| Map | M |
+| Options (pause) | Esc or P |
+| Skip cutscene | Esc or Return |
+
+| In the game's menus | Keys |
+|---|---|
+| Move | W A S D; the wheel also goes up and down |
+| Accept | E, left mouse button or Return |
+| Back | Right mouse button or Esc |
+| Move item (X) | Space |
+| Examine (Y) | F |
+| Rotate or change page (L / R) | Q / R |
+
+While not aiming, the mouse looks around. The same page can make it turn Leon instead, or do nothing. **F10** always opens Nightjar's own menu.
+
+## 60 FPS mode
+
+**F10 > Display > Framerate**. The game's logic always runs at 30 per second, as on the GameCube. In 60 mode, Nightjar draws one extra picture between every two of the game's by moving the objects and the camera halfway. Motion looks smoother, but the game does not react faster, and showing the extra picture adds a small delay. When two pictures cannot be matched safely (a camera cut, a menu that changes), it shows the game's own picture instead.
 
 ## Requirements
 
@@ -113,11 +153,11 @@ HOME="$HOME/re4-build/perfil" ~/re4-build/salida/build/Nightjar
 
 When the Nightjar window opens, click **Select Disc 1** and pick your `.iso`, `.gcm`, or `.rvz` image of Disc 1. The game will boot right after.
 
-### Step 6 (optional): Enable Metal
+To use native Metal, press **F10**, go to **Display > Graphics API**, choose **Metal (native)** and restart the game. If it cannot start, the game goes back to OpenGL.
 
-Open the game, press **F10**, go to **Display > Graphics API**, choose **Metal (native)** and restart the game. It needs nothing else and is still being tested. If Metal cannot start, the game goes back to OpenGL.
+### Step 6 (optional): Add Metal through ANGLE
 
-**Metal (ANGLE)** is the older way and appears in the same list only if its two libraries are present. This downloads them from an official Electron release (about 120 MB), checks them and copies them next to the game:
+Only for the **Metal (ANGLE)** option, which translates OpenGL to Metal and appears in the list when its two libraries are present. Native Metal does not need this step. This downloads them from an official Electron release (about 120 MB), checks them and copies them next to the game:
 
 ```sh
 bash ~/re4-build/nightjar-macos/tools/get_angle.sh ~/re4-build/salida/build
@@ -128,6 +168,7 @@ The first time an effect appears with Metal there can be a short freeze. The gam
 ## Notes
 
 - Disc 2 is not requested on initial boot (it is only needed later in the campaign).
+- If you generated the game before December 29, 2026 (USA disc): the game code must be generated again, or the game stops with an error when it asks for disc 2. Update the repository, build the engine again (the two `cmake` commands of step 2) and repeat steps 4 and 5. Your saves are not touched.
 - `config/re4_usa.example.toml` is provided as a template if you prefer to configure custom paths.
 
 ## Credits

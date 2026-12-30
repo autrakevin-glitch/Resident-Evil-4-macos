@@ -51,6 +51,7 @@ class Config {
   bool mouse_invert_y = false;
   float camera_sensitivity = 1.0f;  // mouse while not aiming
   float mouse_sensitivity = 1.0f;
+  bool aim_raise_fast = false;      // the weapon goes up in half the time (input/aim_raise.h)
 
   // crosshair in place of the laser of the weapons ([crosshair])
   bool crosshair = false;

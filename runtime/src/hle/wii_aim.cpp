@@ -34,6 +34,7 @@
 // pWaist 0x790), et 0x10 dans Global (wep_no 0x4FC0 = GC 0x4FB0). La nuque (0x801350F0, des
 // champs que la version GameCube de cPlNeck n'a pas) n'est pas reproduite.
 
+#include "input/aim_raise.h"
 #include "input/crosshair.h"
 #include "input/shoulder_camera.h"
 #include "input/wii_pointer.h"
@@ -844,24 +845,52 @@ void nj_knife_mouse(float dx, float dy) {
     g_knife_ms = now_ms();
 }
 
-// NJ_AIM_READY : tant que le jeu n'a pas commence a viser, la souris est ignoree (0,8 s au plus,
-// pour les armes qui n'appellent pas PlWepLockCtrl).
-static std::atomic<uint32_t> g_lock_ms{0};
-bool nj_aim_ready(bool held) {
-    static uint32_t since = 0;
-    const uint32_t t = now_ms();
-    if (!held) {
-        since = 0;
-        return true;
+// CameraScope: Leon's body turns, the height is its own (+0x114, between +0x120 and +0x12C, down is positive); slower with the zoom (+0x138).
+void nj_aim_scope_mouse(GuestCpu& cpu, uint32_t scope) {
+    auto& m = cpu.mmu;
+    float dx, dy;
+    nj::runtime::input::pc_mouse_take(dx, dy);
+    const uint32_t pl = m.read32(kPPL);
+    if ((dx == 0.0f && dy == 0.0f) || !heap_ptr(pl))
+        return;
+    const float zoom = 1.0f - 0.9f * std::fmin(1.0f, std::fmax(0.0f, m.read_f32(scope + 0x138)));
+    if ((int32_t)m.read32(m.read32(kPSys)) < 0)
+        dy = -dy;
+    m.write_f32(pl + 0xA4, m.read_f32(pl + 0xA4) - dx * 0.0011f * zoom);
+    m.write_f32(scope + 0x114, std::fmin(m.read_f32(scope + 0x12C), std::fmax(m.read_f32(scope + 0x120), m.read_f32(scope + 0x114) - dy * 0.0006f * zoom)));
+}
+
+bool nj_aim_gun(int weapon) { return pointer_weapon(weapon) || weapon == 9 || weapon == 0xA; }
+
+// While the weapon goes up, PlWepLockCtrl does not run yet: the same movement is given to Leon's body and to the height of his arms
+// (m3r, which the animation of the raise reads), with the same speeds. Nothing is kept for later, so nothing jumps at the end.
+void nj_aim_raise_mouse(GuestCpu& cpu, bool raising, bool drop) {
+    auto& m = cpu.mmu;
+    if (!raising && !drop)
+        return;
+    float dx, dy;
+    nj::runtime::input::pc_mouse_take(dx, dy);
+    const float kx = (float)g_knife_dx.exchange(0), ky = (float)g_knife_dy.exchange(0);
+    const uint32_t pl = m.read32(kPPL), g = m.read32(kPG);
+    if (drop || nj::runtime::shoulder::active() || !heap_ptr(pl) || !heap_ptr(g))
+        return;
+    float spd, spd2;
+    weapon_speeds(m.read8(g + nj::runtime::pg(0x4FB0)), m.read8(g + nj::runtime::pg(0x4FB1)), spd, spd2);
+    const float turn = dx * 7.0f * kPi / 40000.0f * (nj::runtime::gfx::g_aim_detach == 0 ? 2.0f * spd : 1.0f);
+    const float mouse = nj::runtime::Config::get().mouse_sensitivity;
+    m.write_f32(pl + 0xA4, m.read_f32(pl + 0xA4) - turn - kx * 0.0018f * mouse);
+    float d = spd2 * dy * 7.0f * 0.15f / 200.0f / 10.0f + ky * 0.0028f * mouse;
+    if ((int32_t)m.read32(m.read32(kPSys)) < 0)
+        d = -d;
+    if (d != 0.0f) {
+        const float t = std::fmin(1.0f, std::fmax(-1.0f, m.read_f32(kM3r) + d));
+        m.write_f32(kM3r, t);
+        m.write_f32(kM3r + 4, t);
     }
-    if (!since)
-        since = t;
-    return t - g_lock_ms.load() < 100 || t - since > 800;
 }
 
 void nj_wii_PlWepLockCtrl(GuestCpu& cpu, GuestFn orig) {
     const uint32_t lr = cpu.lr;
-    g_lock_ms = now_ms();
     if (now_ms() - g_knife_ms.load() < 100) {
         // NJ_KNIFE_STICK : la hauteur passe par le stick du jeu (sinon PlWepLockRand revient au
         // point memorise) ; repCtr a 6 : pas de rampe. La rotation reste directe.

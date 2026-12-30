@@ -344,7 +344,7 @@ void save_config(SDL_Window *window) {
         std::snprintf(b, sizeof b, "%.2f", cf.camera_sensitivity);
         write_section("[input]", {{"mouse_sensitivity", a}, {"camera_sensitivity", b}, {"mouse_invert_y", cf.mouse_invert_y ? "true" : "false"},
                                   {"mouse_look", std::to_string(cf.mouse_look)}, {"side_steps", cf.side_steps ? "true" : "false"},
-                                  {"remaster_animations", cf.remaster_animations ? "true" : "false"}});
+                                  {"remaster_animations", cf.remaster_animations ? "true" : "false"}, {"aim_raise_fast", cf.aim_raise_fast ? "true" : "false"}});
     }
     {
         const auto &cf = Config::get();
@@ -1360,6 +1360,14 @@ void menu_frame(SDL_Window *window) {
                 choice(c, "Aim camera", g_aim_detach, cam_names, cam_values, 2, "Modern: the camera follows the crosshair. Classic: the camera stays still.");
             }
             {
+                static int raise = 0;
+                raise = Config::get().aim_raise_fast ? 1 : 0;
+                static const char *const ra_names[] = {N_("Original"), N_("Fast")};
+                static const int ra_values[] = {0, 1};
+                choice(c, "Aim speed-up", raise, ra_names, ra_values, 2, "How long Leon takes to raise a gun or the knife. Fast: about half, and the first slash comes sooner. Rate of fire, damage and reloading stay the same.");
+                c.options.back().on_change = [](int v) { Config::get().aim_raise_fast = v != 0; };
+            }
+            {
                 static int ch_on = 0;
                 auto &cf = Config::get();
                 ch_on = cf.crosshair ? 1 : 0;
@@ -1608,7 +1616,7 @@ void menu_frame(SDL_Window *window) {
             // inversee, vibration, couteau rapide) + icones et manette branchee ; le tactile et la visee ont leur rubrique
             // (colonne Nightjar) ; le mode debug va dans Rapport.
             static const char *const kTouch[] = {"Button look", "Opacity", "Action button", "Layout", "Lock style", "Touch controls", "Button animation", "Button size", "Edit touch layout"};
-            static const char *const kAim[] = {"Crosshair", "Show crosshair", "Crosshair sway", "Crosshair shape", "Crosshair color", "Crosshair size", "Crosshair opacity", "Aim with", "Stick aim speed", "Aim camera"};
+            static const char *const kAim[] = {"Aim speed-up", "Crosshair", "Show crosshair", "Crosshair sway", "Crosshair shape", "Crosshair color", "Crosshair size", "Crosshair opacity", "Aim with", "Stick aim speed", "Aim camera"};
             (void) N_("Aim and Wii controls");   // cles de traduction des rubriques et de l'indication de defilement (rmenu)
             (void) N_("The game");
             (void) N_("%d more settings");

@@ -208,6 +208,7 @@ void Config::load(const std::string &path) {
   if (auto v = in["mouse_look"].value<int64_t>()) mouse_look = (int)std::clamp<int64_t>(*v, 0, 2);
   if (auto v = in["side_steps"].value<bool>()) side_steps = *v;
   if (auto v = in["remaster_animations"].value<bool>()) remaster_animations = *v;
+  if (auto v = in["aim_raise_fast"].value<bool>()) aim_raise_fast = *v;
   if (auto v = in["mouse_invert_y"].value<bool>()) mouse_invert_y = *v;
   if (auto v = in["camera_sensitivity"].value<double>(); v && *v > 0) camera_sensitivity = (float)std::min(*v, 10.0);
   if (auto v = in["mouse_sensitivity"].value<double>(); v && *v > 0) mouse_sensitivity = (float)*v;

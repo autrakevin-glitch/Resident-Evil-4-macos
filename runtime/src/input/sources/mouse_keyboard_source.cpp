@@ -9,6 +9,7 @@
 #include "input/keymap_state.h"
 #include "input/input_manager.h"
 #include "input/mouse_turn.h"
+#include "input/aim_raise.h"
 #include "input/shoulder_camera.h"
 #include "input/mouse_events.h"
 #include "input/wii_pointer.h"
@@ -31,7 +32,6 @@
 extern uint64_t g_st_frames;
 extern uint64_t g_stat_draws;
 void nj_knife_mouse(float dx, float dy);   // hle/wii_aim.cpp
-bool nj_aim_ready(bool held);              // hle/wii_aim.cpp
 
 namespace nj::runtime {
 extern GuestCpu* g_guest;
@@ -280,6 +280,12 @@ void KbmSource::poll(PadState pads[4]) {
                 dx = 90;
         }
 
+        // Neither the pointer nor the PC aiming reaches the camera of a scope: it takes the mouse for itself.
+        if (aim_raise::scoped() && sit.ctx == CtxScene) {
+            if (dx || dy) pc_mouse_add((float) dx * 0.75f * aim_speed, -(float) dy * 1.07f * aim_speed * inv);
+            dx = dy = 0;
+        }
+
         // The camera of the crosshair takes the mouse for itself, walking and aiming.
         if (shoulder::active() && sit.ctx == CtxScene && !sit.binoculars && !sit.qte) {
             if (dx || dy) shoulder::mouse(dx, (int) std::lround(-(float) dy * inv));
@@ -290,8 +296,6 @@ void KbmSource::poll(PadState pads[4]) {
         // re4_tweaks : la souris n'est plus bornee par l'amplitude du stick.
         // Quand elle est active, elle remplace le pilotage du stick en X.
         {
-            if (!::nj_aim_ready(tr == 255 || tl == 255))   // NJ_AIM_READY : animation de mise en joue
-                dx = dy = 0;
             mouse_turn_apply(dx, tr == 255 || tl == 255 || fake_ptr, sit.ctx == CtxScene && !sit.binoculars && !sit.qte);
         }
 

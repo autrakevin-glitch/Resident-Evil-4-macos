@@ -70,7 +70,7 @@ void test_events_tick(SDL_Window* win) {
     const Uint32 id = SDL_GetWindowID(win);
     for (; next < steps.size() && steps[next].at <= t; ++next) {
         const std::string& w = steps[next].what;
-        NJ_LOG << "[Test] " << steps[next].at << " s: " << w << std::endl;
+        NJ_LOG << "[Test] " << steps[next].at << " s: " << w << " ms=" << SDL_GetTicks() << std::endl;
         if (w[0] == '*') { g_shot = w.substr(1) + ".bmp"; continue; }
         if (w[0] == '!') { gx::rec::request(std::atoi(w.c_str() + 1)); continue; }   // !30: records 30 pictures (.dff)
         SDL_Event e{};

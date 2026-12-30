@@ -6,6 +6,7 @@
 #include "input/keymap_state.h"
 #include "input/mouse_turn.h"
 #include "input/shoulder_camera.h"
+#include "input/aim_raise.h"
 #include "input/side_steps.h"
 #include "runtime/env.h"
 #include "runtime/gfx_settings.h"
@@ -314,6 +315,7 @@ void PADRead(GuestCpu& ctx) {
     nj::dev::pad_hook(ctx, state);   // enregistreur / rejoueur d'entrees (NJ_DEVTOOLS, sinon vide)
     nj::runtime::shoulder::pad_read(ctx, state);
     nj::runtime::side_steps::pad_read(ctx, state);
+    nj::runtime::aim_raise::pad_read(ctx, state);
     apply_layout(ctx, state);
     sync_game_options(ctx, state);
     nj::runtime::input::mouse_turn_read(ctx.mmu);

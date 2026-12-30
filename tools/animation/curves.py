@@ -3,8 +3,10 @@
 Frame of every curve: x to the left, y up, z ahead of the body, millimetres and degrees, the ground under him at 0. Angles: yaw is positive
 to the left, pitch positive downwards ahead, roll positive to his right side. The hands are placed from the chest, turned with it. The body is
 turned towards the way he goes by the game's side (remaster.cpp): the eight directions here are what is left between the two.
-Nothing here comes from a game."""
+Nothing here comes from a game; what comes from a free library is said below."""
+import json
 import math
+import os
 import numpy as np
 
 CANALES = ['px', 'py', 'pz', 'pyaw', 'ppitch', 'proll', 'cyaw', 'cpitch', 'croll', 'hyaw', 'hpitch', 'hroll',
@@ -140,7 +142,34 @@ def quieto():
     return 0, out
 
 DIRS = sorted(WALK)
-CLIPS = {'idle': quieto(), **{f'walk_{a:03d}': ciclo_de(a, False) for a in DIRS}, **{f'run_{a:03d}': ciclo_de(a, True) for a in DIRS}}
+PROPIOS = {'idle': quieto(), **{f'walk_{a:03d}': ciclo_de(a, False) for a in DIRS}, **{f'run_{a:03d}': ciclo_de(a, True) for a in DIRS}}
+
+# Straight ahead, some of the walk and most of the sprint of the Universal Animation Library by Quaternius (CC0), brought to Leon's bones and to
+# the length of his steps: library.json. The right arm, with the pistol, is always ours.
+PARTE = {'walk': 0.25, 'run': 0.65}
+CLIPS = dict(PROPIOS)
+_f = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'library.json')
+if os.path.exists(_f):
+    LIB = json.load(open(_f)); assert LIB['channels'] == CANALES
+    for n, k in PARTE.items():
+        ciclo, mia = PROPIOS[n + '_000']; out = []
+        V = [dict(zip(CANALES, r)) for r in LIB[n]]
+        medio = {c: sum(v[c] for v in V) / N for c in CANALES}
+        for q, a in enumerate(mia):
+            r = dict(zip(CANALES, a)); v = V[q]
+            for c in CANALES:
+                if c.startswith('rh') or c == 'rwrist' or c.endswith(('down', 'yaw')) and c[0] in 'rl': continue
+                w = k
+                if c[0] in 'rl' and c[1] in 'xyzpt':       # a foot on the ground is ours, so that it holds; in the air it is mostly theirs
+                    cerca = min(min((q - i) % N, (i - q) % N) for i in range(N) if mia[i][CANALES.index(c[0] + 'down')] > 0.5)
+                    w = k * suave((cerca - 1) / 5)
+                b = v[c]
+                if c in ('croll', 'proll'): b *= 0.4       # seen from behind they rock too much
+                elif c == 'cyaw': b *= 0.5
+                elif c == 'py': b = (b - medio[c]) * 0.7 + (-46 if n == 'run' else -20)
+                r[c] = r[c] + (b - r[c]) * w
+            out.append([r[c] for c in CANALES])
+        CLIPS[n + '_000'] = (ciclo, out)
 
 def girado(r, beta, pecho=0.9, cabeza=0.45):
     """The same pose with the body turned by beta: for the pictures, as remaster.cpp does it."""

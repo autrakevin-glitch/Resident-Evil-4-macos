@@ -18,6 +18,7 @@ float dot(Vec a, Vec b);
 Mat mul(const Mat& a, const Mat& b);
 Mat inverse(const Mat& a);          // axes of length one
 Mat blend(const Mat& a, const Mat& b, float t);
+Mat angles(float yaw, float pitch, float roll);   // degrees, as in the curves
 
 // Values of the curves at one moment, in Leon's frame: x to the left, y up, z ahead, millimetres and degrees, the ground at 0.
 struct Foot {
@@ -45,7 +46,14 @@ struct Rig {
     Vec offset[kParts];   // from its parent, read from the game
 };
 extern const int kParent[kParts];
-// Every part in Leon's frame; 6 and 12 only follow.
-void solve(const Curves& c, const Rig& rig, Mat out[kParts]);
+// Both hands on a weapon: where they are and how they are turned, from the chest, and where the elbows go.
+struct Hold {
+    Mat hand[2];   // right, left
+    Vec pole[2];
+};
+// Every part in Leon's frame; 6 and 12 only follow. With `hold`, the hands of the curves are not used.
+void solve(const Curves& c, const Rig& rig, Mat out[kParts], const Hold* hold = nullptr);
+// The leg again, from hips that have moved, to this foot; the knee goes to `pole`. The toes keep their turn on the foot.
+void set_leg(Mat w[kParts], const Rig& rig, int side, const Mat& foot, const Mat& toes, Vec pole);
 
 }  // namespace nj::runtime::remaster

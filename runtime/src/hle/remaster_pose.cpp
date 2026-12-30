@@ -79,6 +79,7 @@ Mat inverse(const Mat& m) {
     r.at = turn(r, m.at) * -1.0f;
     return r;
 }
+Mat angles(float yaw, float pitch, float roll) { return ypr(yaw, pitch, roll); }
 Mat blend(const Mat& a, const Mat& b, float t) {
     if (t <= 0) return a;
     if (t >= 1) return b;
@@ -135,7 +136,24 @@ Curves mix(const Curves& a, const Curves& b, float t) {
     return c;
 }
 
-void solve(const Curves& c, const Rig& rig, Mat w[kParts]) {
+void set_leg(Mat w[kParts], const Rig& rig, int side, const Mat& foot, const Mat& toes, Vec pole) {
+    const int t = side ? 22 : 18;
+    const Vec* o = rig.offset;
+    const Vec hip = apply(w[17], o[t]);
+    Vec knee, end;
+    two_bones(hip, foot.at, std::fabs(o[t + 1].y), std::fabs(o[t + 2].y), pole, knee, end);
+    const Vec hinge = cross({0, 1, 0}, unit({pole.x, 0, pole.z}));
+    const auto bone = [&](Vec a, Vec b) {
+        const Vec y = unit(a - b), x = unit(hinge - y * dot(hinge, y));
+        return from(x, y, cross(x, y), a);
+    };
+    w[t] = bone(hip, knee);
+    w[t + 1] = bone(knee, end);
+    w[t + 2] = placed(foot, end);
+    w[t + 3] = placed(mul(placed(foot, {}), placed(toes, {})), apply(w[t + 2], o[t + 3]));
+}
+
+void solve(const Curves& c, const Rig& rig, Mat w[kParts], const Hold* hold) {
     const Vec* o = rig.offset;
     const auto on = [&](int parent, int part) { return apply(w[parent], o[part]); };
     const Mat hips = ypr(c.pyaw, c.ppitch, c.proll), chest = ypr(c.cyaw, c.cpitch, c.croll);
@@ -147,22 +165,10 @@ void solve(const Curves& c, const Rig& rig, Mat w[kParts]) {
     w[4] = placed(ypr(c.hyaw, c.hpitch, c.hroll), on(3, 4));
 
     for (int side = 0; side < 2; ++side) {
-        const int t = side ? 22 : 18;
         const Foot& f = c.foot[side];
-        const Vec hip = on(17, t);
         const Mat foot = mul(ry(f.yaw * kDeg), rx(f.pitch * kDeg));
         const float out = (0.55f * f.yaw + 0.45f * c.pyaw + (side ? 5 : -5)) * kDeg;
-        const Vec ahead{std::sin(out), 0, std::cos(out)}, hinge = cross({0, 1, 0}, ahead);
-        Vec knee, end;
-        two_bones(hip, {f.x, f.y, f.z}, std::fabs(o[t + 1].y), std::fabs(o[t + 2].y), ahead, knee, end);
-        const auto bone = [&](Vec a, Vec b) {
-            const Vec y = unit(a - b), x = unit(hinge - y * dot(hinge, y));
-            return from(x, y, cross(x, y), a);
-        };
-        w[t] = bone(hip, knee);
-        w[t + 1] = bone(knee, end);
-        w[t + 2] = placed(foot, end);
-        w[t + 3] = placed(mul(foot, rx(-f.toe * kDeg)), on(t + 2, t + 3));
+        set_leg(w, rig, side, placed(foot, {f.x, f.y, f.z}), rx(-f.toe * kDeg), {std::sin(out), 0, std::cos(out)});
     }
 
     // The hands go on from their forearm. The barrel is the right one's -x, the top of the weapon its z.
@@ -172,9 +178,10 @@ void solve(const Curves& c, const Rig& rig, Mat w[kParts]) {
         const Hand& to = c.hand[side];
         w[a] = placed(chest, on(2, a));
         const Vec shoulder = on(a, h);
+        const Mat grip = hold ? mul(w[2], hold->hand[side]) : Mat{};
         Vec elbow, end;
-        two_bones(shoulder, w[2].at + turn(ry(c.cyaw * kDeg), {to.x, to.y, to.z}), std::fabs(o[h + 1].x), std::fabs(o[h + 2].x) + std::fabs(o[h + 3].x),
-                  turn(chest, {s * 0.28f, -0.35f, -1.0f}), elbow, end);
+        two_bones(shoulder, hold ? grip.at : w[2].at + turn(ry(c.cyaw * kDeg), {to.x, to.y, to.z}), std::fabs(o[h + 1].x),
+                  std::fabs(o[h + 2].x) + std::fabs(o[h + 3].x), turn(chest, hold ? hold->pole[side] : Vec{s * 0.28f, -0.35f, -1.0f}), elbow, end);
         const auto bone = [&](Vec p, Vec q, Vec z) {
             const Vec x = unit(q - p) * s;
             z = unit(z - x * dot(z, x));
@@ -182,7 +189,8 @@ void solve(const Curves& c, const Rig& rig, Mat w[kParts]) {
         };
         w[h] = bone(shoulder, elbow, chest.z);
         const Vec line = unit(end - elbow), up = unit(cross(line, chest.x)), along = line * s;
-        const Vec hx = (line * std::cos(to.wrist * kDeg) - up * std::sin(to.wrist * kDeg)) * s, hz = unit(up - hx * dot(hx, up));
+        const Vec hx = hold ? grip.x : (line * std::cos(to.wrist * kDeg) - up * std::sin(to.wrist * kDeg)) * s;
+        const Vec hz = hold ? grip.z : unit(up - hx * dot(hx, up));
         const Mat fore = bone(elbow, end, carried(w[h].x, along, w[h].z)), held = bone(elbow, end, hz);
         // The wrist's turn is shared along the forearm.
         const float twist = std::atan2(dot(cross(fore.z, held.z), along), dot(fore.z, held.z)) * 0.6f;

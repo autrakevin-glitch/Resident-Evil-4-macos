@@ -175,6 +175,7 @@ The first time an effect appears with Metal there can be a short freeze. The gam
 
 - [st4rwhx](https://github.com/st4rwhx): Nightjar, the original port.
 - [adonis-singh](https://github.com/adonis-singh/re4): the decompilation it is based on.
+- [Quaternius](https://quaternius.com): Universal Animation Library (CC0 1.0), mixed into the Remaster walk and run (`tools/animation/library.json`).
 
 See `LICENSE` and `LEGAL.md`.
 

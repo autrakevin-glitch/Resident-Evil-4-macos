@@ -1858,7 +1858,8 @@ void touch_overlay_frame(int draw_w, int draw_h) {
     wii_pointer_set_target(ctx.valid && ctx.aiming && ctx.aim_target);
     // Hors visee, gris (80,80,80) des qu'une arme visee au pointeur est en main, en jeu (0x5A3E50).
     const bool en_jeu = ctx.valid && (ctx.mode == Re4Mode::Gameplay || ctx.aiming);
-    if (show_ptr && wii_aim_enabled() && en_jeu && (ctx.aiming || wii_pointer_weapon(ctx.wep_no))) {
+    // The crosshair option draws its own mark in the same place.
+    if (show_ptr && !nj::runtime::Config::get().crosshair && wii_aim_enabled() && en_jeu && (ctx.aiming || wii_pointer_weapon(ctx.wep_no))) {
         const Rect r = game_rect(draw_w, draw_h);
         const float x = r.x + r.w * 0.5f * (1.0f + wp.x), y = r.y + r.h * 0.5f * (1.0f + wp.y);
         std::vector<Sprite> ptr = g_sprites;

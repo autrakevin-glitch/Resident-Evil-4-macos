@@ -545,6 +545,7 @@ Re4Context re4_context_read() {
     const uint32_t f500C = mem.u32(g + nj::runtime::pg(0x500C)), f5014 = mem.u32(g + nj::runtime::pg(0x5014));
     const uint8_t step = mem.u8(g + 0x20);  // 3 jeu, 4 porte, 5 fin, 6 options/pause
     const uint32_t sub_type = mem.u32(kSubScreenWk + 0x2C);
+    c.changing_room = step < 3 || step == 4;   // 0..2: game, stage and room being set up
 
     c.title_menu = mem.u32(kTask0Func) == kTitleTask && (mem.u32(kIdSysCkMenu) & kIdMenuBit) &&
                    !(mem.u32(kSofdecFlag) & 1);

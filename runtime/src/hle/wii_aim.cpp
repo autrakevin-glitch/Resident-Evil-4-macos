@@ -34,6 +34,7 @@
 // pWaist 0x790), et 0x10 dans Global (wep_no 0x4FC0 = GC 0x4FB0). La nuque (0x801350F0, des
 // champs que la version GameCube de cPlNeck n'a pas) n'est pas reproduite.
 
+#include "input/crosshair.h"
 #include "input/wii_pointer.h"
 #include "runtime/game_version.h"
 #include "runtime/config.h"
@@ -714,6 +715,7 @@ void nj_wii_PlWepLockCtrl(GuestCpu& cpu, GuestFn orig) {
 
 void nj_wii_getMarkerPos(GuestCpu& cpu, GuestFn orig) {
     const uint32_t pos = cpu.gpr[4], at = cpu.gpr[5];
+    nj::runtime::crosshair::laser_line(at);
     orig(cpu);
     if (!pointer_active())
         return;
@@ -771,6 +773,7 @@ void nj_wii_getPitch(GuestCpu& cpu, GuestFn orig) {
 // 0x73EA60 : 0x73EC6C et 0x73EB3E sautes), seul le curseur montre la visee, comme sur la Wii. Le
 // calcul (cible, marqueur, drapeau de tir) est garde : draw = 0.
 void nj_wii_drawLaserSight(GuestCpu& cpu, GuestFn orig) {
+    nj::runtime::crosshair::laser_begin(cpu);
     if (pointer_active() && now_ms() - g_pose_ms <= 150)
         cpu.gpr[4] = 0;
     orig(cpu);
@@ -781,6 +784,7 @@ void nj_wii_drawLaserSight(GuestCpu& cpu, GuestFn orig) {
 // 0,8 s apres ; EmMgr 0x802DE700 : tableau +0, nombre +4, taille +8 ; cEm be_flag +0 bit 0,
 // hp +0x320).
 void nj_wii_frame(GuestCpu& cpu) {
+    nj::runtime::crosshair::pad_read(cpu);
     auto& m = cpu.mmu;
     const uint32_t g = m.read32(kPG), pl = m.read32(kPPL);
     if (!heap_ptr(g) || !heap_ptr(pl))

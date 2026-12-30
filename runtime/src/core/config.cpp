@@ -209,6 +209,15 @@ void Config::load(const std::string &path) {
   if (auto v = in["camera_sensitivity"].value<double>(); v && *v > 0) camera_sensitivity = (float)std::min(*v, 10.0);
   if (auto v = in["mouse_sensitivity"].value<double>(); v && *v > 0) mouse_sensitivity = (float)*v;
 
+  auto ch = t["crosshair"];
+  auto within = [&](const char *key, int &to, int lo, int hi) { if (auto v = ch[key].value<int64_t>()) to = (int)std::clamp<int64_t>(*v, lo, hi); };
+  if (auto v = ch["enabled"].value<bool>()) crosshair = *v;
+  if (auto v = ch["only_aiming"].value<bool>()) crosshair_aim_only = *v;
+  within("shape", crosshair_shape, 0, 2);
+  within("size", crosshair_size, 50, 200);
+  within("color", crosshair_color, 0, 4);
+  within("opacity", crosshair_opacity, 20, 100);
+
   auto wa = t["wii_aiming"];
   if (auto v = wa["sensitivity"].value<double>(); v && *v > 0) wii_sensitivity = (float)*v;
   if (auto v = wa["edge_turn"].value<bool>()) wii_edge_turn = *v;

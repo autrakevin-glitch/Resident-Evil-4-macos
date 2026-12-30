@@ -1,3 +1,4 @@
+#include "input/crosshair.h"
 #include <atomic>
 #include "runtime/log.h"
 #include "runtime/dev_tour.h"
@@ -3192,7 +3193,7 @@ static void parse_stream(const std::vector<uint8_t>& fifo, size_t& offset, std::
             s_bp_seen[reg] = true;
             parse_bp(reg, val);
             // copie EFB -> XFB : une par image du jeu, comptee ici (le rendu ne tourne pas sans tete)
-            if (reg == 0x52 && (val & 0x4000)) g_fl_xfb_copies.fetch_add(1, std::memory_order_relaxed);
+            if (reg == 0x52 && (val & 0x4000)) nj::runtime::crosshair::picture_read(g_fl_xfb_copies.fetch_add(1, std::memory_order_relaxed));
             if (!redundant) commands.push_back(reg_command(GxOpKind::BPRegister, reg, val));
             used = 5;
         } else if (op == kOpLoadCP) {

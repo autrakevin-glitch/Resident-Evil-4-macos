@@ -6,6 +6,7 @@
 #include "runtime/report.h"
 #include "host.h"
 #include "i18n.h"
+#include "crosshair_view.h"
 #include "input/touch_overlay.h"
 #include "input/touch_source.h"
 #include "ui_fonts.h"
@@ -339,6 +340,12 @@ void save_config(SDL_Window *window) {
         std::snprintf(b, sizeof b, "%.2f", cf.camera_sensitivity);
         write_section("[input]", {{"mouse_sensitivity", a}, {"camera_sensitivity", b}, {"mouse_invert_y", cf.mouse_invert_y ? "true" : "false"},
                                   {"mouse_look", std::to_string(cf.mouse_look)}});
+    }
+    {
+        const auto &cf = Config::get();
+        write_section("[crosshair]", {{"enabled", cf.crosshair ? "true" : "false"}, {"only_aiming", cf.crosshair_aim_only ? "true" : "false"}, {"shape", std::to_string(cf.crosshair_shape)},
+                                      {"size", std::to_string(cf.crosshair_size)}, {"color", std::to_string(cf.crosshair_color)},
+                                      {"opacity", std::to_string(cf.crosshair_opacity)}});
     }
     write_section("[player]", {{"character", std::to_string(g_character)}});
     write_section("[meta]", {{"settings_version", std::to_string(kSettingsVersion)}});
@@ -1337,6 +1344,33 @@ void menu_frame(SDL_Window *window) {
                 static const int cam_values[] = {0, 1};
                 choice(c, "Aim camera", g_aim_detach, cam_names, cam_values, 2, "Modern: the camera follows the crosshair. Classic: the camera stays still.");
             }
+            {
+                static int ch_on = 0;
+                auto &cf = Config::get();
+                ch_on = cf.crosshair ? 1 : 0;
+                rm::Option o;
+                o.label = "Crosshair"; o.kind = rm::Kind::Toggle; o.value = &ch_on;
+                o.hint = "In place of the red laser of the weapons. Always on screen: when aiming it is where the shot lands, and it turns red on an enemy.";
+                o.on_change = [](int v) { Config::get().crosshair = v != 0; };
+                add(c, o);
+                if (ch_on) {
+                    static const char *const sh_names[] = {N_("Cross"), N_("Circle"), N_("Dot")};
+                    static const char *const co_names[] = {N_("White"), N_("Green"), N_("Cyan"), N_("Yellow"), N_("Red")};
+                    static const int five[] = {0, 1, 2, 3, 4};
+                    choice(c, "Crosshair shape", cf.crosshair_shape, sh_names, five, 3, "Cross, empty circle or a single dot.");
+                    static const char *const wh_names[] = {N_("Always"), N_("Only when aiming")};
+                    static int ch_when = 0;
+                    ch_when = cf.crosshair_aim_only ? 1 : 0;
+                    rm::Option w;
+                    w.label = "Show crosshair"; w.kind = rm::Kind::Choice; w.value = &ch_when; w.names = wh_names; w.values = five; w.n = 2;
+                    w.hint = "Only when aiming: it appears as soon as the weapon is up. The red laser stays hidden in both cases.";
+                    w.on_change = [](int v) { Config::get().crosshair_aim_only = v == 1; };
+                    add(c, w);
+                    choice(c, "Crosshair color", cf.crosshair_color, co_names, five, 5, "It turns red on an enemy (white if you choose red).");
+                    slider(c, "Crosshair size", cf.crosshair_size, 50, 200, 10, "100 is the usual size.");
+                    slider(c, "Crosshair opacity", cf.crosshair_opacity, 20, 100, 10, "Lower is more transparent.");
+                }
+            }
             static const char *const dbg_names[] = {N_("Off"), N_("On (next launch)")};
             static const int dbg_values[] = {0, 1};
             choice(c, "Debug mode", g_debug_mode, dbg_names, dbg_values, 2, "Debug disc only: keeps the developer menu (stage, room, enemies) and the debug display. Takes effect on the next launch. Retail discs have no debug menu.");
@@ -1477,6 +1511,11 @@ void menu_frame(SDL_Window *window) {
             attach("Controls", "Aim with", 0.62f, [](const pv::Ctx &k) { pv::aim_demo(k, g_aim_mode, g_stick_aim, 0, 0); });
             attach("Controls", "Stick aim speed", 0.62f, [](const pv::Ctx &k) { pv::aim_demo(k, 1, g_stick_aim, 1, 0); });
             attach("Controls", "Aim camera", 0.62f, [](const pv::Ctx &k) { pv::aim_demo(k, 2, 0, 2, g_aim_detach); });
+            for (const char *o : {"Crosshair", "Show crosshair", "Crosshair shape", "Crosshair color", "Crosshair size", "Crosshair opacity"})
+                attach("Controls", o, 0.62f, [](const pv::Ctx &k) {
+                    k.dl->AddRectFilled(k.a, k.b, IM_COL32(46, 44, 42, 255));
+                    if (Config::get().crosshair) crosshair_draw(k.dl, ImVec2((k.a.x + k.b.x) * 0.5f, (k.a.y + k.b.y) * 0.5f), (k.b.y - k.a.y) * 6.0f, std::fmod(k.t, 3.0) > 2.0);
+                });
             attach("Controls", "Vibration", 0.5f, [](const pv::Ctx &k) { pv::vibration(k, g_haptics); });
             const float sw = (float)dw, sh = (float)dh;
             for (const char *o : {"Aspect ratio", "Screen fit", "Picture ratio"})
@@ -1547,7 +1586,7 @@ void menu_frame(SDL_Window *window) {
             // inversee, vibration, couteau rapide) + icones et manette branchee ; le tactile et la visee ont leur rubrique
             // (colonne Nightjar) ; le mode debug va dans Rapport.
             static const char *const kTouch[] = {"Button look", "Opacity", "Action button", "Layout", "Lock style", "Touch controls", "Button animation", "Button size", "Edit touch layout"};
-            static const char *const kAim[] = {"Aim with", "Stick aim speed", "Aim camera"};
+            static const char *const kAim[] = {"Crosshair", "Show crosshair", "Crosshair shape", "Crosshair color", "Crosshair size", "Crosshair opacity", "Aim with", "Stick aim speed", "Aim camera"};
             (void) N_("Aim and Wii controls");   // cles de traduction des rubriques et de l'indication de defilement (rmenu)
             (void) N_("The game");
             (void) N_("%d more settings");
@@ -2157,7 +2196,7 @@ void title_home_frame(SDL_Window *window) {
 }
 
 void fps_overlay_frame(SDL_Window *window) {
-    if (!g_show_fps) return;
+    if (!g_show_fps && !Config::get().crosshair) return;
     if (g_menu_open || g_title_home) return;   // meme contexte ImGui : sa trame avalerait les touchers du menu / de l'accueil
     const auto &pr = nj::runtime::g_p3_progress;
     if (pr.phase.load() != 0) return;
@@ -2220,14 +2259,20 @@ void fps_overlay_frame(SDL_Window *window) {
     const ImGuiWindowFlags win_flags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize |
                                        ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoFocusOnAppearing |
                                        ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoMove;
-    if (ImGui::Begin("##fps_overlay", nullptr, win_flags)) {
-        ImGui::TextColored(ImVec4(0.25f, 0.95f, 0.35f, 1.0f), "%s", text);
+    if (g_show_fps) {
+        if (ImGui::Begin("##fps_overlay", nullptr, win_flags)) {
+            ImGui::TextColored(ImVec4(0.25f, 0.95f, 0.35f, 1.0f), "%s", text);
+        }
+        ImGui::End();
     }
-    ImGui::End();
 
-    ImGui::Render();
     int dw = 0, dh = 0;
     SDL_GL_GetDrawableSize(window, &dw, &dh);
+    ImVec2 at;
+    float high = 0;
+    bool enemy = false;
+    if (crosshair_place(dw, dh, io.DisplaySize, at, high, enemy)) crosshair_draw(ImGui::GetBackgroundDrawList(), at, high, enemy);
+    ImGui::Render();
     nj::ui_gpu::imgui_render(ImGui::GetDrawData(), dw, dh);
     ImGui::SetCurrentContext(prev);
 }

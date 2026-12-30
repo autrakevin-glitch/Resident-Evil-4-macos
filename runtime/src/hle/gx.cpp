@@ -1,3 +1,4 @@
+#include "input/crosshair.h"
 #include "common/gl.h"
 #include <algorithm>
 #include "runtime/gx/chunk_adapter.h"
@@ -631,10 +632,12 @@ static void RenderStage() {
     if (scanned > s_carry.size())
         scanned = 0;
     int last_end = -1, prev_end = -1;
+    static uint64_t ends = 0;   // pictures taken so far, as g_fl_xfb_copies counts them on the reading side
     for (size_t i = scanned; i < s_carry.size(); ++i)
         if (is_frame_end(s_carry[i])) {
             prev_end = last_end;
             last_end = (int)i;
+            ++ends;
         }
     if (last_end < 0) {
         scanned = s_carry.size();
@@ -658,6 +661,7 @@ static void RenderStage() {
             NJ_LOG << "[GX] two game pictures at once (" << merged << "): the first was not drawn" << std::endl;
     }
     carry_lk.unlock();
+    nj::runtime::crosshair::picture_taken(ends - 1);
 
     nj::runtime::gx::xfstat_frame_end();
     ++g_st_frames;

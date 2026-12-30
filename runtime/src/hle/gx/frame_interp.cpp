@@ -24,6 +24,7 @@
 // Le rendu repart de l'etat d'avant l'image (g_gxregs sauvegarde puis restaure) : redessiner B depuis l'etat
 // de sa propre fin donnait a ses premiers dessins les valeurs de ses derniers.
 // Le prix : une image de retard, comme toute interpolation.
+#include "input/crosshair.h"
 #include "runtime/gx/frame_interp.h"
 #include "runtime/dev_tour.h"
 #include "runtime/obf.h"
@@ -1017,6 +1018,7 @@ void recycle(std::vector<GxOp>& v) {
 void render_final(FrameRenderer* r) {
     restore_state();
     apply(1.0f);
+    crosshair::picture_shown(1.0f);
     s_pending_final = false;
     const auto t0 = Clock::now();
     r->draw_frame(s_b);
@@ -1065,6 +1067,7 @@ void interp_new_frame(std::vector<GxOp>& frame, FrameRenderer* r, double parse_s
         if (v.ok() && (!s_mtx.empty() || !s_vtx.empty() || !s_proj.empty() || !s_light.empty())) {
             snapshot_state();   // B repartira de la fin de A
             apply(0.5f);
+            crosshair::picture_shown(0.5f);
             s_prepare_s = s_prepare_s * 0.8 + std::chrono::duration<double>(Clock::now() - now).count() * 0.2;
             timed_render(r);
             s_pending_final = true;
@@ -1082,6 +1085,7 @@ void interp_new_frame(std::vector<GxOp>& frame, FrameRenderer* r, double parse_s
             ++g_fi_refuse_budget;
     }
     if (!shown) {
+        crosshair::picture_shown(1.0f);
         s_mtx.clear();
         s_vtx.clear();
         s_proj.clear();

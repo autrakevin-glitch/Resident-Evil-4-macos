@@ -43,6 +43,7 @@ struct Re4Context {
     bool title_menu = false;
     float title_menu_alpha = 0.0f;  // opacite des unites du menu (le menu arrive en fondu)
     float fade = 0.0f;
+    bool changing_room = false;     // a room is being left or loaded, the screen is black
     // Image en 16:9 : bandes cinesco du jeu actives (en jeu, cinematique) ou image du titre.
     bool wide = false;
     // Leon existe (pPL pointe dans le tas). Gameplay est le mode par defaut : pendant les logos et

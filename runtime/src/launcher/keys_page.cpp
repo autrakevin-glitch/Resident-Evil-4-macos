@@ -147,7 +147,7 @@ rm::Category category() {
         animations = cf.remaster_animations ? 1 : 0;
         rm::Option o;
         o.label = "Animations"; o.kind = rm::Kind::Choice; o.value = &animations; o.names = names; o.values = values; o.n = 2;
-        o.hint = "Remaster: new standing and walking, with the pistol. Running, aiming and other weapons are still the original ones.";
+        o.hint = "Remaster: new standing, walking and running; pistols in one hand. Aiming and how the other weapons are held are still the original ones.";
         o.on_change = [](int v) { Config::get().remaster_animations = v == 1; };
         c.options.push_back(o);
     }

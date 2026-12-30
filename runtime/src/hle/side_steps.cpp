@@ -184,7 +184,7 @@ void settle(MMU& m, uint32_t pl) {
     s_due = false;
     s_reads = 0;
     const int after = m.read8(pl + kRoutine + 1);
-    remaster::picture(m, pl, s_took && (after <= 2 || after == 4));
+    remaster::picture(m, pl, s_took && after <= 4);
     if (remaster::active()) {   // it has steps of its own for every direction
         s_legs_to = s_chest_to = 0;
         s_feet = std::max(0.0f, s_feet - 0.45f);

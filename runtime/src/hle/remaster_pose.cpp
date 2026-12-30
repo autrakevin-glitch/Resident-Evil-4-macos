@@ -15,7 +15,7 @@ float dot(Vec a, Vec b) { return a.x * b.x + a.y * b.y + a.z * b.z; }
 
 namespace {
 
-#include "remaster_curves.inc"   // kSamples, kIdle, kWalk[8], kCycle[8]: written by tools/animation/export.py
+#include "remaster_curves.inc"   // kSamples, kIdle, kWalk[8], kWalkCycle[8], kRun[8], kRunCycle[8]: written by tools/animation/export.py
 static_assert(std::size(kIdle[0]) == kChannels);
 
 constexpr float kPi = 3.14159265f, kDeg = kPi / 180.0f;
@@ -95,17 +95,37 @@ Mat blend(const Mat& a, const Mat& b, float t) {
 }
 
 Curves idle(float t) { return sample(kIdle, t); }
-Curves walk(float direction, float phase) {
+Curves walk(float direction, float phase, float run) {
     int i, j;
     float t;
     sector(direction, i, j, t);
-    return mix(sample(kWalk[i], phase), sample(kWalk[j], phase), t);
+    const auto of = [&](const auto& clips) { return mix(sample(clips[i], phase), sample(clips[j], phase), t); };
+    if (run <= 0) return of(kWalk);
+    return run >= 1 ? of(kRun) : mix(of(kWalk), of(kRun), run);
 }
-float walk_cycle(float direction) {
+float walk_cycle(float direction, float run) {
     int i, j;
     float t;
     sector(direction, i, j, t);
-    return kCycle[i] + (kCycle[j] - kCycle[i]) * t;
+    const float walks = kWalkCycle[i] + (kWalkCycle[j] - kWalkCycle[i]) * t, runs = kRunCycle[i] + (kRunCycle[j] - kRunCycle[i]) * t;
+    return walks + (runs - walks) * run;
+}
+Curves turned(Curves c, float angle) {
+    const float co = std::cos(angle), si = std::sin(angle), deg = angle / kDeg;
+    const auto go = [&](float& x, float& z) {
+        const float was = x;
+        x = was * co + z * si;
+        z = z * co - was * si;
+    };
+    go(c.px, c.pz);
+    c.pyaw += deg;
+    c.cyaw += deg * 0.9f;
+    c.hyaw += deg * 0.45f;
+    for (Foot& f : c.foot) {
+        go(f.x, f.z);
+        f.yaw += deg;
+    }
+    return c;
 }
 Curves mix(const Curves& a, const Curves& b, float t) {
     Curves c;
@@ -145,31 +165,30 @@ void solve(const Curves& c, const Rig& rig, Mat w[kParts]) {
         w[t + 3] = placed(mul(foot, rx(-f.toe * kDeg)), on(t + 2, t + 3));
     }
 
-    // The barrel is the right hand's -x, the top of the weapon its z.
-    const Mat gun = ypr(c.gyaw, c.gpitch, c.groll);
-    const Mat right = from(gun.z * -1.0f, gun.x * -1.0f, gun.y, w[2].at + turn(ry(c.cyaw * kDeg), {c.gx, c.gy, c.gz}));
-    const Mat hand[2] = {right, mul(right, rig.left_in_right)};
+    // The hands go on from their forearm. The barrel is the right one's -x, the top of the weapon its z.
     for (int side = 0; side < 2; ++side) {
         const int a = side ? 11 : 5, h = a + 2;
         const float s = side ? 1.0f : -1.0f;
+        const Hand& to = c.hand[side];
         w[a] = placed(chest, on(2, a));
         const Vec shoulder = on(a, h);
         Vec elbow, end;
-        two_bones(shoulder, hand[side].at, std::fabs(o[h + 1].x), std::fabs(o[h + 2].x) + std::fabs(o[h + 3].x), turn(chest, {s * 0.5f, -1.0f, -0.2f}),
-                  elbow, end);
+        two_bones(shoulder, w[2].at + turn(ry(c.cyaw * kDeg), {to.x, to.y, to.z}), std::fabs(o[h + 1].x), std::fabs(o[h + 2].x) + std::fabs(o[h + 3].x),
+                  turn(chest, {s * 0.28f, -0.35f, -1.0f}), elbow, end);
         const auto bone = [&](Vec p, Vec q, Vec z) {
             const Vec x = unit(q - p) * s;
             z = unit(z - x * dot(z, x));
             return from(x, cross(z, x), z, p);
         };
         w[h] = bone(shoulder, elbow, chest.z);
-        const Vec along = unit(end - elbow) * s;
-        const Mat fore = bone(elbow, end, carried(w[h].x, along, w[h].z)), held = bone(elbow, end, hand[side].z);
+        const Vec line = unit(end - elbow), up = unit(cross(line, chest.x)), along = line * s;
+        const Vec hx = (line * std::cos(to.wrist * kDeg) - up * std::sin(to.wrist * kDeg)) * s, hz = unit(up - hx * dot(hx, up));
+        const Mat fore = bone(elbow, end, carried(w[h].x, along, w[h].z)), held = bone(elbow, end, hz);
         // The wrist's turn is shared along the forearm.
         const float twist = std::atan2(dot(cross(fore.z, held.z), along), dot(fore.z, held.z)) * 0.6f;
         w[h + 1] = fore;
-        w[h + 2] = from(along, around(along, twist, fore.y), around(along, twist, fore.z), elbow + unit(end - elbow) * std::fabs(o[h + 2].x));
-        w[h + 3] = placed(hand[side], end);
+        w[h + 2] = from(along, around(along, twist, fore.y), around(along, twist, fore.z), elbow + line * std::fabs(o[h + 2].x));
+        w[h + 3] = from(hx, cross(hz, hx), hz, end);
     }
     w[6] = placed(w[5], on(5, 6));
     w[12] = placed(w[11], on(11, 12));

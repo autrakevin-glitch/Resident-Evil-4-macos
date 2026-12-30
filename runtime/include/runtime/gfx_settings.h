@@ -44,6 +44,8 @@ bool present_due(bool new_game_frame);     // le menu F10 a la main : le jeu ne 
 extern int g_resample;
 // anisotropy : 1 (desactive), 2, 4, 8, 16 ; textures du jeu seulement.
 extern int g_aniso;
+// Characters: 0 as in the game, 1 rounder outline, sharper and embossed textures (native Metal only, renderer_metal.mm).
+extern int g_characters;
 // 21/10 : brouillard coupe (1) : tres vieux telephones seulement, non recommande, desactive par defaut. Agit en direct
 // (cle des programmes, shader_key.cpp, et texte du nuanceur, tev_shader_gen.cpp).
 extern int g_no_fog;

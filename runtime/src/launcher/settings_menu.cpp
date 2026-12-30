@@ -65,6 +65,7 @@ int g_scale_setting = 0;
 bool g_menu_open = false;
 int g_resample = 1;   // surface par defaut : sans effet si l image n est pas reduite
 int g_aniso = 1;
+int g_characters = 0;
 int g_no_fog = 0;
 int g_aspect = 0;
 int g_screen_fit = 0, g_screen_ratio = 0;
@@ -258,6 +259,7 @@ void save_config(SDL_Window *window) {
         {"framerate", g_fps_target == 0 ? std::string("\"uncapped\"") : std::to_string(g_fps_target)},
         {"output_resampling", g_resample == 1 ? "\"area\"" : "\"bilinear\""},
         {"anisotropy", std::to_string(g_aniso)},
+        {"characters", g_characters ? "\"improved\"" : "\"original\""},
         {"disable_fog", g_no_fog ? "true" : "false"},
         {"aspect", g_aspect == 1 ? "\"4:3\"" : "\"16:9\""},
         {"screen_fit", std::to_string(g_screen_fit)},
@@ -1253,6 +1255,10 @@ void menu_frame(SDL_Window *window) {
             choice(c, "Downscaling", g_resample, rs_names, rs_values, 2, "Area keeps thin lines steady when the picture is shrunk.");
             static const char *const an_names[] = {N_("Off"), N_("2x"), N_("4x"), N_("8x"), N_("16x")};
             static const int an_values[] = {1, 2, 4, 8, 16};
+            static const char *const ch_names[] = {N_("Original"), N_("Improved (test)")};
+            static const int ch_values[] = {0, 1};
+            if (metal_native::active())
+                choice(c, "Leon and characters", g_characters, ch_names, ch_values, 2, "Improved: rounder outline, sharper clothes and skin with some relief, made from your own disc while you play.");
             choice(c, "Anisotropic filtering", g_aniso, an_names, an_values, 5, "Keeps floors and walls sharp at a slant. Costs a little speed on weak GPUs.");
             static const char *const fog_names[] = {N_("Off"), N_("On")};
             static const int fog_values[] = {0, 1};

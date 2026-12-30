@@ -71,7 +71,7 @@ vertex Out vmain(uint id [[vertex_id]], const device VertexIn *vertices [[buffer
 const char *kFragmentHead = R"(
 struct FragmentU {
   float4x4 mvp; float4 uAlphaRef; float4 uIndMtx[6]; float4 uTexSize[8]; float4 uTevColor[4]; float4 uTevKColor[4];
-  float4 uFogF; int4 uFogI; float4 uFogColor; float bias[8];
+  float4 uFogF; int4 uFogI; float4 uFogColor; float bias[8]; float4 detail;
 };
 struct In {
   float4 position [[position]];
@@ -96,10 +96,34 @@ struct In {
 #define uTex5 5
 #define uTex6 6
 #define uTex7 7
-#define texture(unit, uv) _tex[unit].sample(_smp[unit], uv, bias(_fu->bias[unit]))
+#define texture(unit, uv) detailed(unit, uv)
 #define discard discard_fragment()
 struct Program {
 constant FragmentU *_fu; array<texture2d<float>, 8> _tex; array<sampler, 8> _smp;
+// detail.x: how much of a rounder and sharper enlargement (Catmull-Rom, its overshoot held back), detail.y: the relief that light from above
+// would show. Both come from the texture itself, and only where it is seen enlarged.
+float4 detailed(int unit, float2 uv) {
+  const float4 c = _tex[unit].sample(_smp[unit], uv, bias(_fu->bias[unit]));
+  if (_fu->detail.x <= 0) return c;
+  const float2 size = float2(_tex[unit].get_width(), _tex[unit].get_height()), dx = dfdx(uv), dy = dfdy(uv);
+  const float near = clamp(1.5 - max(length(dx * size), length(dy * size)), 0.0, 1.0);
+  if (near <= 0) return c;
+#define at(x, y) _tex[unit].sample(_smp[unit], float2(x, y), level(0)).rgb
+  const float2 q = uv * size, mid = floor(q - 0.5) + 0.5, f = q - mid;
+  const float2 w0 = f * (-0.5 + f * (1 - 0.5 * f)), w1 = 1 + f * f * (-2.5 + 1.5 * f), w2 = f * (0.5 + f * (2 - 1.5 * f)), w3 = f * f * (-0.5 + 0.5 * f), w = w1 + w2;
+  const float2 a = (mid - 1) / size, b = (mid + w2 / w) / size, d = (mid + 2) / size;
+  const float3 up = at(b.x, a.y), left = at(a.x, b.y), here = at(b.x, b.y), right = at(d.x, b.y), down = at(b.x, d.y);
+  const float sum = w.x * w0.y + w0.x * w.y + w.x * w.y + w3.x * w.y + w.x * w3.y;
+  const float3 fine = (up * w.x * w0.y + left * w0.x * w.y + here * w.x * w.y + right * w3.x * w.y + down * w.x * w3.y) / sum;
+  const float2 s = 1.0 / size;
+  const float3 r = at(uv.x + s.x, uv.y), l = at(uv.x - s.x, uv.y), g = at(uv.x, uv.y + s.y), h = at(uv.x, uv.y - s.y), luma = float3(0.3, 0.59, 0.11);
+#undef at
+  const float2 slope = float2(dot(r - l, luma), dot(g - h, luma)), sky = normalize(dy + 1e-9);   // the picture's y goes down
+  const float3 low = min(min(min(r, l), min(g, h)), c.rgb), high = max(max(max(r, l), max(g, h)), c.rgb);
+  float3 to = clamp(mix(c.rgb, fine, _fu->detail.x) + (c.rgb - (r + l + g + h) * 0.25) * 0.35, low, high);
+  to *= 1 + clamp(dot(slope, sky) * _fu->detail.y, -0.25, 0.25);
+  return float4(clamp(mix(c.rgb, to, near), 0.0, 1.0), c.a);
+}
 vec4 gl_FragCoord; vec4 FragColor; vec4 reg[4]; vec4 texel; vec4 ras;
 vec4 vColor0; vec4 vColor1; vec3 vTex0; vec3 vTex1; vec3 vTex2; vec3 vTex3; vec3 vTex4; vec3 vTex5; vec3 vTex6; vec3 vTex7;
 )";

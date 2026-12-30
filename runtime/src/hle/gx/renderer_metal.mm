@@ -6,6 +6,7 @@
 // The EFB is kept with its first line at the top, as the console does; OpenGL keeps it upside down.
 #include "../../core/metal_internal.h"
 #include "../../core/metal_native.h"
+#include "smooth_mesh.h"
 #include "tev_msl.h"
 
 #include "../../launcher/host.h"
@@ -65,7 +66,7 @@ struct DrawU {
 struct FragmentU {
   float mvp[16], alpha_ref[4], ind[6][4], tex_size[8][4], color[4][4], konst[4][4], fog_f[4];
   int32_t fog_i[4];
-  float fog_color[4], bias[8];
+  float fog_color[4], bias[8], detail[4];
 };
 
 // ---- memory written for one picture ----------------------------------------------------------------------------------
@@ -269,6 +270,7 @@ public:
   }
 
   void draw_frame(const std::vector<GxOp> &commands) override {
+    ++drawn_;
     @autoreleasepool {
       const auto t0 = Clock::now();
       ++hle::g_tex_frame;
@@ -716,6 +718,9 @@ fragment float4 f(constant U &u [[buffer(0)]]) { return u.color; })";
         draw_u_ = put(&u, sizeof u, 256);
       }
       topo_ = topo;
+      const bool soft = topo == 0 && character(c);
+      if (soft != soft_) dirty_ |= kOther;
+      soft_ = soft;
       bind_state();
       open_ = true;
     }
@@ -727,6 +732,12 @@ fragment float4 f(constant U &u [[buffer(0)]]) { return u.color; })";
     if (indices_.empty()) {
       vertices_.clear();
       return;
+    }
+    if (soft_ && want_.cull != 3 && near()) {
+      const auto t0 = Clock::now();
+      stat_.smooth_vertices += (uint32_t)vertices_.size();
+      smooth::refine(vertices_, indices_, 0, 0);
+      stat_.smooth_ms += std::chrono::duration<double, std::milli>(Clock::now() - t0).count();
     }
     if (want_.cull != 3) {
       id<MTLRenderCommandEncoder> e = pass();
@@ -792,6 +803,46 @@ fragment float4 f(constant U &u [[buffer(0)]]) { return u.color; })";
     }
   }
 
+  // Characters, "improved": the triangles are cut only where one could see it, some eight metres away.
+  bool near() const {
+    const float *p = vertices_[0].pos;
+    return -(pos_[8] * p[0] + pos_[9] * p[1] + pos_[10] * p[2] + pos_[11]) < 8000.0f;
+  }
+  // The game bends its characters by itself: their vertices are not the same from one picture to the next, those of a room are. Asked for the
+  // first strip of a batch, known by its size and its place on the texture.
+  bool character(const GxOp &c) {
+    if (!gfx::g_characters || !perspective()) return false;
+    const auto &v = c.verts();
+    if (!v[0].has_nrm || !v[0].has_pos || !v[0].has_tex[0]) return false;
+    const size_t at[3] = {0, v.size() / 2, v.size() - 1};
+    uint64_t key = v.size(), shape = 1469598103934665603ull;
+    const auto mix = [](uint64_t h, float f) {
+      uint32_t b;
+      std::memcpy(&b, &f, 4);
+      return (h ^ b ^ (h >> 29)) * 1099511628211ull;
+    };
+    for (const size_t i : at) {
+      for (int k = 0; k < 2; ++k) key = mix(key, v[i].tex[0][k]);
+      for (int k = 0; k < 3; ++k) shape = mix(shape, v[i].pos[k]);
+    }
+    if (shapes_.size() > 20000) shapes_.clear();
+    Shape &s = shapes_[key];
+    if (s.shape && s.shape != shape) {
+      if (s.picture == drawn_) s.many = true;   // two pieces that look the same: not known apart
+      else s.moved = std::min(s.moved + 1, 3);
+    }
+    s.shape = shape;
+    s.picture = drawn_;
+    return s.moved >= 3 && !s.many;
+  }
+  struct Shape {
+    uint64_t shape = 0, picture = 0;
+    int moved = 0;
+    bool many = false;
+  };
+  std::unordered_map<uint64_t, Shape> shapes_;
+  bool soft_ = false;
+  uint64_t drawn_ = 0;
   static void vertex(const GxVertex &s, Vertex &v) {   // v is zero
     if (s.has_color) std::copy_n(s.color, 4, v.color);
     else std::fill_n(v.color, 4, 1.f);
@@ -1008,6 +1059,7 @@ fragment float4 f(constant U &u [[buffer(0)]]) { return u.color; })";
 
   void fragment_uniforms() {
     FragmentU u{};
+    if (soft_) u.detail[0] = 1.0f, u.detail[1] = 1.1f;
     projection(u.mvp);
     u.alpha_ref[0] = (float)g_gxregs.atest.ref[0] / 255.0f;
     u.alpha_ref[1] = (float)g_gxregs.atest.ref[1] / 255.0f;
@@ -1335,10 +1387,10 @@ fragment float4 f(constant U &u [[buffer(0)]]) { return u.color; })";
     said_ = Clock::now();
     std::lock_guard<std::mutex> l(shared_->m);
     const double n = stat_.pictures;
-    NJ_PRINTF("[METAL-R] pictures=%u draws=%.0f batches=%.0f passes=%.1f skipped=%u copies=%.1f z_copies=%.1f palettes=%.1f depth_reads=%.1f cpu_ms=%.2f "
+    NJ_PRINTF("[METAL-R] pictures=%u draws=%.0f batches=%.0f passes=%.1f skipped=%u copies=%.1f z_copies=%.1f palettes=%.1f depth_reads=%.1f cpu_ms=%.2f smooth_ms=%.2f smooth_vertices=%.0f "
               "gpu_ms=%.2f pipelines=%u refused=%u compile_ms=%.0f waited_ms=%.0f waited_max=%.1f errors=%u\n",
               stat_.pictures, stat_.draws / n, stat_.batches / n, stat_.passes / n, stat_.skipped, stat_.copies / n, stat_.z_copies / n, stat_.palettes / n, stat_.depth_reads / n,
-              stat_.cpu_ms / n, shared_->pictures ? shared_->gpu_ms / shared_->pictures : 0, shared_->made, shared_->refused,
+              stat_.cpu_ms / n, stat_.smooth_ms / n, stat_.smooth_vertices / n, shared_->pictures ? shared_->gpu_ms / shared_->pictures : 0, shared_->made, shared_->refused,
               shared_->compile_ms, stat_.wait_ms, stat_.wait_max, shared_->errors);
     stat_ = {};
     shared_->gpu_ms = 0;
@@ -1353,7 +1405,7 @@ fragment float4 f(constant U &u [[buffer(0)]]) { return u.color; })";
   };
   struct Stat {
     unsigned pictures = 0, draws = 0, batches = 0, passes = 0, skipped = 0, copies = 0, z_copies = 0, palettes = 0, depth_reads = 0;
-    double cpu_ms = 0, wait_ms = 0, wait_max = 0;
+    double cpu_ms = 0, smooth_ms = 0, smooth_vertices = 0, wait_ms = 0, wait_max = 0;
   };
 
   id<MTLDevice> dev_;

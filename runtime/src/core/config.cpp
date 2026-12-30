@@ -163,6 +163,7 @@ void Config::load(const std::string &path) {
     g::g_scale_setting = w == "native" ? 0 : std::clamp(n, 0, g::kMaxScale);
   });
   if (auto v = gr["output_resampling"].value<std::string>()) g::g_resample = *v == "area" ? 1 : 0;
+  if (auto v = gr["characters"].value<std::string>()) g::g_characters = *v == "improved" ? 1 : 0;
   if (auto v = gr["anisotropy"].value<int64_t>()) {
     int a = 1;
     for (int p : {2, 4, 8, 16})

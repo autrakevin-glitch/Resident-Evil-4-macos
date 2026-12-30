@@ -5,6 +5,7 @@
 #include "runtime/saves.h"
 #include "runtime/report.h"
 #include "host.h"
+#include "files_macos.h"
 #include "i18n.h"
 #include "crosshair_notice.h"
 #include "crosshair_view.h"
@@ -846,14 +847,75 @@ void re4_page_mods(rm::Category &c) {
     if (note && !c.options.empty()) c.options.back().hint = note;
 }
 
+#if defined(__APPLE__) && !defined(NJ_MOBILE)
+// The HD pack: downloaded by the player from its authors' page, then read from the file they choose. Nightjar hosts nothing.
+void hd_pack_rows(rm::Category &c) {
+    static const char *const kPage = "https://www.mediafire.com/file/whjzenqluvcc457/Resident_Evil_4_HD_Project-_GameCube.rar/file";
+    static const char *const kThread = "https://forums.dolphin-emu.org/Thread-resident-evil-4-hd-project-gamecube";
+    static const char *const kCredits = N_("Resident Evil 4 HD Project, by Albert Marin and Cris Morales. GameCube version: SpiderCop. Some weapons: NEGAARMAX. Tool: Son of Persia.");
+    static bool sure_remove = false, sure_trash = false;
+    if (!nj::mods::packs_supported()) return;
+    std::string path;
+    if (nj::launcher::archive_chosen(path)) nj::mods::install_async(path);
+    auto button = [&](const char *label, const std::string &text, std::function<void()> fn, const char *hint) {
+        rm::Option o = page_action(TXT(label), std::move(fn), hint);
+        o.text_fn = [text] { return text; };
+        c.options.push_back(std::move(o));
+    };
+    std::string name, msg;
+    float frac = 0.0f;
+    bool ok = false;
+    if (nj::mods::install_status(name, frac, msg, ok)) {
+        const int full = std::clamp((int)(frac * 20.0f), 0, 20);
+        std::string bar;
+        for (int i = 0; i < 20; ++i) bar += i < full ? '|' : '.';
+        c.options.push_back(page_info(TXT("Installing"), bar + "  " + std::to_string((int)(frac * 100.0f)) + "%", TXT("You can go on playing meanwhile.")));
+        if (nj::mods::installing_pack()) button("Stop", TXT("Cancel"), [] { nj::mods::install_cancel(); }, nullptr);
+        return;
+    }
+    static int on = 0;
+    bool have = false;
+    for (const nj::mods::Mod &m : nj::mods::list()) {
+        if (m.id != nj::mods::kHdPack) continue;
+        have = true;
+        on = m.enabled ? 1 : 0;
+        rm::Option o;
+        o.kind = rm::Kind::Toggle;
+        o.label = "HD texture pack";
+        o.value = &on;
+        o.change_fn = [](int v) { nj::mods::set_enabled(nj::mods::kHdPack, v != 0); };
+        o.hint = kCredits;
+        if (sure_remove) o.links.push_back({"Sure? Remove", [] { nj::mods::remove(nj::mods::kHdPack); sure_remove = false; }});
+        else o.links.push_back({"Remove", [] { sure_remove = true; }});
+        c.options.push_back(std::move(o));
+    }
+    if (!msg.empty() && (!have || !ok)) c.options.push_back(page_info(TXT(msg.c_str())));
+    if (!have) {
+        button("Download", "HD (8.75 GB)", [] { SDL_OpenURL(kPage); }, TXT("Opens the pack's page in your browser. When it has finished, come back here and choose Install."));
+        button("Install", TXT("Choose the .rar"), [] { nj::launcher::choose_archive(); },
+               nj::mods::pack_cut_short() ? TXT("An installation was cut short: choose the same file and it goes on from there.") : TXT("Needs 12 GB of free space. The file you downloaded is not changed."));
+    }
+    if (const std::string rar = nj::mods::installed_archive(); !rar.empty())
+        button("Downloaded file", sure_trash ? TXT("Sure? Move to Trash") : TXT("Move to Trash"), [rar] {
+            if (sure_trash) nj::launcher::to_trash(rar);
+            sure_trash = !sure_trash;
+        }, TXT("The textures are installed: the .rar is no longer needed."));
+    button("About the pack", TXT("Forum thread"), [] { SDL_OpenURL(kThread); }, kCredits);
+}
+#endif
+
 void re4_page_textures(rm::Category &c) {
+#if defined(__APPLE__) && !defined(NJ_MOBILE)
+    hd_pack_rows(c);
+#endif
+    if (nj::mods::index()->textures.empty()) return;   // what follows chooses among the textures of Nightjar's own mods
     // Un mod de textures vient d'etre installe : textures HD allumees si tout etait sur l'original.
     if (nj::mods::take_new_textures() && !g_hd_textures && !g_hd_weapons && !g_hd_hud && !g_hd_case && !g_hd_items && !g_hd_interface &&
         !g_hd_environment && !g_hd_cutscenes)
         g_hd_textures = g_hd_weapons = g_hd_hud = g_hd_case = g_hd_items = g_hd_interface = g_hd_environment = g_hd_cutscenes = 1;
     int *const all[] = {&g_hd_textures, &g_hd_weapons, &g_hd_hud, &g_hd_case, &g_hd_items, &g_hd_interface, &g_hd_environment, &g_hd_cutscenes};
-    c.options.push_back(page_action(TXT("All HD"), [all] { for (int *v : all) *v = 1; }));
-    c.options.push_back(page_action(TXT("All original"), [all] { for (int *v : all) *v = 0; }));
+    c.options.push_back(page_action(TXT("All HD"), [all] { for (int *v : all) *v = 1; nj::mods::set_enabled(nj::mods::kHdPack, true); }));
+    c.options.push_back(page_action(TXT("All original"), [all] { for (int *v : all) *v = 0; nj::mods::set_enabled(nj::mods::kHdPack, false); }));
     static const char *const hd_names[] = {N_("Original (GameCube)"), N_("HD (from mods)")};
     static const int hd_values[] = {0, 1};
     static const char *const md_names[] = {N_("Original (GameCube)"), N_("RE4 UHD")};
@@ -1560,7 +1622,7 @@ void menu_frame(SDL_Window *window) {
             re4_page_mods(c);
             cats.push_back(std::move(c));
         }
-        if (!nj::mods::index()->textures.empty()) {
+        if (!nj::mods::index()->textures.empty() || nj::mods::packs_supported()) {
             rm::Category c;
             c.label = "Textures";
             c.glyph = rm::kGlyphBox;

@@ -11,6 +11,7 @@
 #include "runtime/mods.h"
 #include "runtime/njprof.h"
 #include "runtime/perf_journal.h"
+#include "runtime/hd_image.h"
 #include "runtime/obf.h"
 using namespace nj::obf_litteraux;   // "texte"_g : chiffre dans le binaire
 #ifdef _WIN32
@@ -25,6 +26,10 @@ using namespace nj::obf_litteraux;   // "texte"_g : chiffre dans le binaire
 #include <mutex>
 #include <thread>
 #include <unordered_map>
+#if defined(__APPLE__)
+#include <pthread.h>
+#include <sys/sysctl.h>
+#endif
 
 #include <chrono>
 #include <filesystem>
@@ -45,17 +50,22 @@ using namespace nj::obf_litteraux;   // "texte"_g : chiffre dans le binaire
 namespace {
 std::shared_ptr<const nj::mods::Index> s_ix = std::make_shared<nj::mods::Index>();
 const nj::mods::Index& ix() { return *s_ix; }
-bool hd_any() { return !ix().textures.empty(); }
+bool hd_any() { return !ix().textures.empty() || !ix().dolphin.empty(); }
 // Formes (largeur x hauteur, format) des empreintes de l'index : une texture du jeu dont la forme
 // n'y est pas ne peut rien remplacer, on ne la hache pas (15/10 : avec un style de boutons choisi,
 // chaque nouvelle texture etait hachee en entier, palette comprise).
 uint64_t shape_of(uint32_t w, uint32_t h, uint32_t fmt) { return (uint64_t)w << 32 | (uint64_t)h << 8 | fmt; }
-bool shape_known(uint32_t w, uint32_t h, uint32_t fmt) {
+bool shape_known(uint32_t w, uint32_t h, uint32_t fmt, bool pack = false) {   // pack : cles Dolphin (index.dolphin)
     static const nj::mods::Index* built = nullptr;
-    static std::unordered_set<uint64_t> shapes;
+    static std::unordered_set<uint64_t> shapes, pack_shapes;
     if (built != s_ix.get()) {
         built = s_ix.get();
         shapes.clear();
+        pack_shapes.clear();
+        for (const auto& kv : ix().dolphin) {
+            unsigned kw = 0, kh = 0, kf = 0;
+            if (std::sscanf(kv.first.c_str() + (kv.first[0] == 'm'), "%ux%u_%u_", &kw, &kh, &kf) == 3) pack_shapes.insert(shape_of(kw, kh, kf));
+        }
         auto add = [](const std::string& k) {   // "<w>x<h>_<fmt>_<empreinte>"
             unsigned kw = 0, kh = 0, kf = 0;
             if (std::sscanf(k.c_str(), "%ux%u_%u_", &kw, &kh, &kf) == 3) shapes.insert(shape_of(kw, kh, kf));
@@ -64,7 +74,18 @@ bool shape_known(uint32_t w, uint32_t h, uint32_t fmt) {
         for (const auto& st : ix().buttons)
             for (const auto& kv : st.second) add(kv.first);
     }
-    return shapes.count(shape_of(w, h, fmt)) != 0;
+    return (pack ? pack_shapes : shapes).count(shape_of(w, h, fmt)) != 0;
+}
+// File of a Dolphin pack for this texture: the one made for the same kind (with or without smaller levels), else the other one.
+const std::string* pack_file(const std::string& k, bool mips) {
+    const auto& d = ix().dolphin;
+    const std::string any = std::count(k.begin(), k.end(), '_') == 3 ? k.substr(0, k.rfind('_')) + "_$" : std::string();
+    for (const std::string& key : {k, any}) {
+        if (key.empty()) continue;
+        for (const std::string& name : {mips ? "m" + key : key, mips ? key : "m" + key})
+            if (const auto it = d.find(name); it != d.end()) return &it->second;
+    }
+    return nullptr;
 }
 bool hd_has(const std::string& k) { return ix().textures.count(k) != 0; }
 // Listes par categorie (<nom>_keys.txt des mods) : objets, armes, mallette, HUD, decors, interface,
@@ -128,7 +149,25 @@ namespace {
 struct HdDecoded {
     int w = 0, h = 0;
     unsigned char* px = nullptr;   // stbi ; nul = echec de lecture ou de decodage
+    std::shared_ptr<nj::hd::Image> pack;   // DDS : niveaux prets a envoyer (GL)
+    std::shared_ptr<void> made;            // DDS : texture Metal deja remplie
+    uint32_t levels = 0;
+    size_t bytes = 0;                      // memoire graphique, tous les niveaux
+    bool ok() const { return px || pack || made; }
 };
+
+uint64_t ram_bytes() {
+#if defined(__APPLE__)
+    static const uint64_t n = [] { uint64_t v = 0; size_t l = sizeof v; return sysctlbyname("hw.memsize", &v, &l, nullptr, 0) == 0 ? v : 0; }();
+    return n;
+#else
+    return 0;
+#endif
+}
+// Largest side read from a pack: 4096 fills no more pixels than 2048 on the screen of a computer with 8 GB, and takes four times
+// the memory. Lowered while the cache is nearly full (get_texture).
+std::atomic<int> s_pack_side{ram_bytes() && ram_bytes() <= (9ull << 30) ? 2048 : 4096};
+std::atomic<bool> s_pack_unpack{false};   // GL without BC1 / BC3
 class HdAsync {
 public:
     static HdAsync& get() { static HdAsync* a = new HdAsync; return *a; }   // fils detaches : jamais detruit
@@ -152,6 +191,7 @@ public:
         auto it = m_ready.find(path);
         if (it == m_ready.end())
             return false;
+        m_ready_bytes -= it->second.bytes;
         out = it->second;
         m_ready.erase(it);
         return true;
@@ -162,6 +202,8 @@ private:
         nj::runtime::njprof::register_thread("texhd");
 #ifdef _WIN32
         SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
+#elif defined(__APPLE__)
+        pthread_set_qos_class_self_np(QOS_CLASS_UTILITY, 0);
 #endif
         for (;;) {
             std::string path;
@@ -175,11 +217,13 @@ private:
             std::lock_guard<std::mutex> lk(m_mu);
             m_pending.erase(path);
             // Garde-fou : PNG prets dont la texture a quitte le cache entre-temps.
-            if (m_ready.size() >= 128) {
+            while (!m_ready.empty() && (m_ready.size() >= 256 || m_ready_bytes > (192ull << 20))) {
                 stbi_image_free(m_ready.begin()->second.px);
+                m_ready_bytes -= m_ready.begin()->second.bytes;
                 m_ready.erase(m_ready.begin());
             }
-            m_ready[path] = d;
+            m_ready_bytes += d.bytes;
+            m_ready[path] = std::move(d);
             gen.fetch_add(1, std::memory_order_release);
         }
     }
@@ -188,23 +232,77 @@ private:
     std::deque<std::string> m_queue;
     std::unordered_set<std::string> m_pending;
     std::unordered_map<std::string, HdDecoded> m_ready;
+    size_t m_ready_bytes = 0;
     bool m_started = false;
 
 public:
     static HdDecoded decode(const std::string& path) {
         HdDecoded d;
+        if (path.size() > 4 && path.compare(path.size() - 4, 4, ".dds") == 0) {
+            auto im = std::make_shared<nj::hd::Image>();
+            if (!nj::hd::load_dds(path, s_pack_side.load(), *im))
+                return d;
+            d.levels = (uint32_t)im->levels.size();
+            if (nj::runtime::hle::g_hd_make) {
+                d.bytes = im->data.size();
+                d.made = nj::runtime::hle::g_hd_make(*im);
+                return d;
+            }
+            if (s_pack_unpack)
+                nj::hd::decompress(*im);
+            d.bytes = im->data.size();
+            d.pack = std::move(im);
+            return d;
+        }
         std::ifstream f(path, std::ios::in | std::ios::binary);
         std::vector<unsigned char> buf((std::istreambuf_iterator<char>(f)), {});
         int n = 0;
         if (!buf.empty())
             d.px = stbi_load_from_memory(buf.data(), (int)buf.size(), &d.w, &d.h, &n, 4);
+        d.bytes = d.px ? (size_t)d.w * d.h * 16 / 3 : 0;
         return d;
     }
 };
 
+void find_compression() {   // once, on the thread that owns the GL context
+    static bool done = false;
+    if (done || nj::runtime::hle::g_hd_make)
+        return;
+    done = true;
+    GLint n = 0;
+    bool have = false;
+    glGetIntegerv(GL_NUM_EXTENSIONS, &n);
+    for (GLint i = 0; i < n; ++i) {
+        const char* e = (const char*)glGetStringi(GL_EXTENSIONS, (GLuint)i);
+        have |= e && !std::strcmp(e, "GL_EXT_texture_compression_s3tc");
+    }
+    s_pack_unpack = !have;
+    NJ_LOG << "[TexturesHD] BC1/BC3 " << (have ? "oui" : "non") << std::endl;
+}
+
 // Envoi d'une image HD decodee dans la texture liee (unite 15), mipmaps compris ; rend le nombre
 // de niveaux. Libere les pixels.
-uint32_t upload_hd(HdDecoded& d) {
+uint32_t upload_hd(GLuint tex, HdDecoded& d) {
+    if (d.made) {
+        nj::runtime::hle::g_hd_attach(tex, d.made);
+        return d.levels;
+    }
+    if (d.pack) {
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_BASE_LEVEL, 0);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, (GLint)d.levels - 1);
+        for (uint32_t i = 0; i < d.levels; ++i) {
+            const nj::hd::Level& l = d.pack->levels[i];
+            const uint8_t* px = d.pack->data.data() + l.at;
+            if (d.pack->format == nj::hd::Format::RGBA8)
+                glTexImage2D(GL_TEXTURE_2D, (GLint)i, GL_RGBA, l.w, l.h, 0, GL_RGBA, GL_UNSIGNED_BYTE, px);
+            else   // GL_COMPRESSED_RGBA_S3TC_DXT1_EXT, GL_COMPRESSED_RGBA_S3TC_DXT5_EXT
+                glCompressedTexImage2D(GL_TEXTURE_2D, (GLint)i, d.pack->format == nj::hd::Format::BC1 ? 0x83F1 : 0x83F3, l.w, l.h, 0, (GLsizei)l.size, px);
+        }
+        d.pack.reset();
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
+        nj_tex_mag(GL_LINEAR);
+        return d.levels;
+    }
     uint32_t lv = 1;
     for (int m = d.w > d.h ? d.w : d.h; m > 1; m >>= 1)
         ++lv;
@@ -225,6 +323,9 @@ uint32_t upload_hd(HdDecoded& d) {
 
 namespace nj::runtime::hle {
 
+std::shared_ptr<void> (*g_hd_make)(const nj::hd::Image&) = nullptr;
+void (*g_hd_attach)(GLuint, const std::shared_ptr<void>&) = nullptr;
+
 using gx::g_gxregs;
 
 // Texture provisoire (version GameCube) dont le PNG HD est demande : le remplacer s'il est pret.
@@ -236,24 +337,28 @@ void TexCache::promote_hd(CachedTexture& e) {
     static int s_budget = 0;
     if (s_frame != g_st_frames) {
         s_frame = g_st_frames;
-        s_budget = 3;
+        s_budget = g_hd_make ? 64 : 3;   // Metal : deja sur la carte, il ne reste qu'a changer de texture
     }
     if (s_budget <= 0)
         return;   // e.hd_gen inchange : on reessaie a l'image suivante
     e.hd_gen = g;
     HdDecoded d;
-    if (!HdAsync::get().take(e.hd_path, d))
+    if (!HdAsync::get().take(e.hd_path, d)) {
+        HdAsync::get().request(e.hd_path);   // sans effet s'il est en route ; le relance s'il a ete jete
         return;
+    }
     e.hd_path.clear();
-    if (!d.px)
+    if (!d.ok())
         return;
     --s_budget;
     GLint prev_unit = GL_TEXTURE0;
     glGetIntegerv(GL_ACTIVE_TEXTURE, &prev_unit);
     nj_unit(15);
     glBindTexture(GL_TEXTURE_2D, e.tex);
-    tex_levels[e.tex] = upload_hd(d);
+    tex_levels[e.tex] = upload_hd(e.tex, d);
     hd_textures.insert(e.tex);
+    cache_bytes += d.bytes - std::min<uint64_t>(cache_bytes, e.bytes);
+    e.bytes = (uint32_t)d.bytes;
     glActiveTexture((GLenum)prev_unit);
     ++m_generation;   // la texture a change de taille et de niveaux
 }
@@ -283,7 +388,8 @@ static uint64_t cache_budget_bytes() {
         if (v > (512ull << 20)) v = 512ull << 20;
         return v;
 #else
-        return 1536ull << 20;
+        const uint64_t ram = ram_bytes();   // Mac : memoire partagee avec tout le reste
+        return ram ? std::clamp<uint64_t>(ram / 10, 512ull << 20, 1536ull << 20) : 1536ull << 20;
 #endif
     }();
     return b;
@@ -643,6 +749,10 @@ GLuint TexCache::get_texture(GuestCpu& ctx, const gx::TexUnit& stage,
     static constexpr size_t kMaxCachedTextures = 2048;
     for (int pass = 0; pass < 4 && !cache.empty() && (cache.size() >= kMaxCachedTextures || cache_bytes > cache_budget_bytes()); ++pass)
         evict_old();   // nombre OU octets (26/10)
+    {   // a place that needs more than the budget gets smaller pictures instead of reading the same ones again and again
+        static const int full = s_pack_side.load();
+        s_pack_side = cache_bytes > cache_budget_bytes() / 4 * 3 ? 1024 : full;
+    }
 
     // Upload the guest mip chain: GX stores each smaller level right after
     // the previous one. Filtering and wrap are set per bind by the renderer
@@ -666,9 +776,10 @@ GLuint TexCache::get_texture(GuestCpu& ctx, const gx::TexUnit& stage,
 
     // Version HD de cette texture : empreinte du niveau 0, plus la palette utilisee pour C4 / C8.
     if ((gfx::g_hd_textures || gfx::g_hd_cutscenes || gfx::g_hd_interface || gfx::g_hd_environment ||
-         gfx::g_hd_items || gfx::g_hd_weapons || gfx::g_hd_case || gfx::g_hd_hud || gfx::g_button_style) &&
+         gfx::g_hd_items || gfx::g_hd_weapons || gfx::g_hd_case || gfx::g_hd_hud || gfx::g_button_style || !ix().dolphin.empty()) &&
         stage.format != 10 && (hd_any() || button_dir()) &&   // style sans fichiers : pas d'empreinte (14/10)
-        shape_known(stage.width, stage.height, stage.format)) {
+        (shape_known(stage.width, stage.height, stage.format) || shape_known(stage.width, stage.height, stage.format, true))) {
+        find_compression();
         // L'empreinte ne couvre que les octets de l'image : blocs de 8x4 pour les formats 8 bits (I8,
         // IA4, C8). Avec les 8x8 de texture_data_size, une hauteur non multiple de 8 ajoutait les octets
         // qui suivent la texture, autres en jeu que dans le fichier (anneau du HUD 143x90, 30/09).
@@ -693,7 +804,7 @@ GLuint TexCache::get_texture(GuestCpu& ctx, const gx::TexUnit& stage,
                 else
                     pal_bytes = 0;
             }
-            const std::string k = hd_key(p, hsize, stage.width, stage.height, stage.format, pal, pal_bytes);
+            const std::string k = shape_known(stage.width, stage.height, stage.format) ? hd_key(p, hsize, stage.width, stage.height, stage.format, pal, pal_bytes) : std::string();
             // Chaque cle est dans une seule liste (hdtex_build.py --categories) ; sans liste :
             // personnages et ennemis, option « Characters ».
             const bool wanted = in_list("weapon", k)      ? gfx::g_hd_weapons != 0
@@ -720,8 +831,18 @@ GLuint TexCache::get_texture(GuestCpu& ctx, const gx::TexUnit& stage,
             }
             // Boutons au choix (F10 « Button prompts ») : prioritaires sur le reste.
             const std::string* btn = button_file(k);
-            if ((btn || (wanted && hd_has(k)))) {
-                const std::string path = btn ? *btn : ix().textures.at(k);
+            // Dolphin packs do not say what each picture is for: the whole pack follows its own switch (its mod, on or off).
+            const std::string* pack = nullptr;
+            const bool own = wanted && hd_has(k);
+            if (!btn && !own && shape_known(stage.width, stage.height, stage.format, true)) {
+                const std::string pk = nj::hd::texture_key(p, hsize, stage.width, stage.height, stage.format, pal, pal_bytes);
+                pack = pack_file(pk, mip_levels > 1);
+                static const bool s_pack_log = NJ_ENV("NJ_HDSTAT") != nullptr;
+                if (s_pack_log)
+                    NJ_PRINTF("[PackHD] %s %s\n", pack ? "+" : "-", pk.c_str());
+            }
+            if (btn || own || pack) {
+                const std::string path = btn ? *btn : own ? ix().textures.at(k) : *pack;
                 static const bool s_sync = NJ_ENV("NJ_HDSYNC") != nullptr;
                 HdDecoded d;
                 bool have = false;
@@ -732,8 +853,8 @@ GLuint TexCache::get_texture(GuestCpu& ctx, const gx::TexUnit& stage,
                     HdAsync::get().request(path);
                     hd_wait = path;   // version GameCube en attendant (plus bas)
                 }
-                if (have && d.px) {
-                    const uint32_t lv = upload_hd(d);
+                if (have && d.ok()) {
+                    const uint32_t lv = upload_hd(tex, d);
                     glActiveTexture((GLenum)prev_unit);
                     tex_levels[tex] = lv;
                     hd_textures.insert(tex);
@@ -745,7 +866,8 @@ GLuint TexCache::get_texture(GuestCpu& ctx, const gx::TexUnit& stage,
                         NJ_PRINTF("[TexturesHD] +%s (fmt %u : %u)\n", k.c_str(), stage.format, by_fmt[stage.format & 15]);
                     }
                     cache[key] = CachedTexture{tex, use_tick, {}, 0,
-                                               tex_p ? full_hash64(tex_p, size, full_pal, full_pal_n) : 0};
+                                               tex_p ? full_hash64(tex_p, size, full_pal, full_pal_n) : 0, (uint32_t)d.bytes};
+                    cache_bytes += (uint32_t)d.bytes;
                     return tex;
                 }
             }

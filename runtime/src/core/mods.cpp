@@ -3,6 +3,8 @@
 #include "runtime/mods.h"
 #include "runtime/config.h"
 #include "runtime/disc_image.h"
+#include "runtime/hd_image.h"
+#include "runtime/hd_pack.h"
 #include "zstd.h"
 
 #include <algorithm>
@@ -50,7 +52,10 @@ struct InstallState {
     std::atomic<uint64_t> done{0}, total{0};
     std::string name, message;
     bool ok = false;
+    std::atomic<bool> pack{false};       // a texture pack: its progress is in g_pack
+    std::string archive;                 // pack installed since the start
 } g_inst;
+nj::hd::PackProgress g_pack;
 
 fs::path u8(const std::string &s) { return fs::path(std::u8string(s.begin(), s.end())); }
 std::string str(const fs::path &p) {
@@ -190,7 +195,11 @@ void rebuild_index_locked() {
                 const fs::path &p = d->path();
                 const std::string ext = lower(str(p.extension()));
                 const std::string stem = str(p.stem());
-                if (ext == ".png") {
+                std::string key;
+                bool mips = false;
+                if ((ext == ".png" || ext == ".dds") && stem.compare(0, 5, "tex1_") == 0) {
+                    if (nj::hd::parse_name(stem, key, mips)) ix->dolphin[mips ? "m" + key : key] = str(p);
+                } else if (ext == ".png") {
                     ix->textures[stem] = str(p);
                 } else if (ext == ".txt" && stem.size() > 5 && stem.compare(stem.size() - 5, 5, "_keys") == 0) {
                     auto &set = ix->lists[stem.substr(0, stem.size() - 5)];
@@ -480,9 +489,46 @@ void set_result(bool ok, const std::string &msg) {
     g_inst.message = msg;
 }
 
+// Pack made for Dolphin. Its folder is kept if Nightjar is closed half way, and the same archive goes on from there.
+void install_pack(const fs::path &src) {
+    std::error_code ec;
+    const fs::path root = u8(mods_dir()), tmp = root / ".install-hd", dst = root / kHdPack;
+    const std::string source = str(src.filename()) + " " + std::to_string(fs::file_size(src, ec));
+    if (read_text(tmp / "source.txt") != source) fs::remove_all(tmp, ec);
+    fs::create_directories(tmp / "textures", ec);
+    std::ofstream(tmp / "source.txt", std::ios::binary) << source;
+    int pictures = 0;
+    std::string err;
+    if (!nj::hd::unpack(str(src), str(tmp / "textures"), g_pack, pictures, err)) {
+        fs::remove_all(tmp, ec);
+        return set_result(false, err.empty() ? "Installation cancelled." : err);
+    }
+    std::ofstream(tmp / "manifest.json", std::ios::binary)
+        << "{\n  \"id\": \"" << kHdPack << "\",\n  \"name\": \"Resident Evil 4 HD Project\",\n  \"version\": \"\",\n"
+           "  \"author\": \"Albert Marin, Cris Morales; GameCube: SpiderCop\",\n  \"description\": \"HD textures\"\n}\n";
+    std::lock_guard<std::mutex> l(g_m);
+    load_locked();
+    fs::remove_all(dst, ec);   // the same pack, installed again
+    ec.clear();
+    fs::rename(tmp, dst, ec);
+    if (ec) {
+        g_inst.ok = false;
+        g_inst.message = "Couldn't install the textures: " + ec.message();
+        return;
+    }
+    g_list.erase(std::remove_if(g_list.begin(), g_list.end(), [](const Mod &m) { return m.id == kHdPack; }), g_list.end());
+    g_list.push_back(read_mod(dst, kHdPack));   // last: the player's other mods win over it
+    save_state_locked();
+    rebuild_index_locked();
+    g_inst.ok = true;
+    g_inst.message = "HD textures installed.";
+    g_inst.archive = str(src);
+}
+
 void install_worker(std::string path) {
     std::error_code ec;
     const fs::path src = u8(path);
+    if (g_inst.pack) return install_pack(src);
     const fs::path root = u8(mods_dir());
     fs::create_directories(root, ec);
     const std::string stem = str(src.stem());
@@ -674,6 +720,9 @@ void install_async(const std::string &path) {
         g_inst.message.clear();
         g_inst.done = 0;
         g_inst.total = 0;
+        g_pack.done = g_pack.total = 0;
+        g_pack.cancel = false;
+        g_inst.pack = nj::hd::is_pack_archive(path);
     }
     std::thread([path] {
         install_worker(path);
@@ -684,11 +733,24 @@ void install_async(const std::string &path) {
 bool install_status(std::string &name, float &fraction, std::string &message, bool &ok) {
     std::lock_guard<std::mutex> l(g_m);
     name = g_inst.name;
-    const uint64_t t = g_inst.total.load(), d = g_inst.done.load();
+    const uint64_t t = (g_inst.pack ? g_pack.total : g_inst.total).load(), d = (g_inst.pack ? g_pack.done : g_inst.done).load();
     fraction = t ? (float)((double)d / (double)t) : 0.0f;
     message = g_inst.message;
     ok = g_inst.ok;
     return g_inst.running.load();
+}
+
+bool packs_supported() { return nj::hd::pack_supported(); }
+void install_cancel() { g_pack.cancel = true; }
+bool installing_pack() { return g_inst.running && g_inst.pack; }
+bool pack_cut_short() {
+    std::error_code ec;
+    return !g_inst.running && fs::exists(u8(mods_dir()) / ".install-hd", ec);
+}
+std::string installed_archive() {
+    std::lock_guard<std::mutex> l(g_m);
+    std::error_code ec;
+    return !g_inst.archive.empty() && fs::exists(u8(g_inst.archive), ec) ? g_inst.archive : std::string();
 }
 
 bool take_new_textures() { return g_new_textures.exchange(false); }

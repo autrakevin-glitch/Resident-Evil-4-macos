@@ -10,8 +10,16 @@
 #include <vector>
 #include <cstdint>
 #include <cstdlib>
+#include <memory>
+
+namespace nj::hd { struct Image; }
 
 namespace nj::runtime::hle {
+
+// Native Metal: HD pictures go to the graphics card on the thread that reads them, and the texture of the game takes them over
+// in one step. Null with OpenGL, where the thread that draws has to send them.
+extern std::shared_ptr<void> (*g_hd_make)(const nj::hd::Image&);
+extern void (*g_hd_attach)(GLuint tex, const std::shared_ptr<void>& made);
 
 // Identite d'une texture du cache : ou elle est, comment la lire, et l'empreinte de son contenu
 // (texels et palette) au moment du chargement.

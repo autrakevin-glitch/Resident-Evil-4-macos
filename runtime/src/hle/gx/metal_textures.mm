@@ -2,7 +2,9 @@
 #include "common/gl.h"
 
 #include "../../core/metal_internal.h"
+#include "runtime/hd_image.h"
 #include "runtime/log.h"
+#include "runtime/texture_cache_gl.h"
 
 #include <algorithm>
 #include <unordered_map>
@@ -62,9 +64,46 @@ void APIENTRY generate_mipmap(GLenum) {
   if (Tex *t = bound()) t->make_mips = true;
 }
 
+struct Made { id<MTLTexture> tex = nil; };
+
+std::shared_ptr<void> hd_make(const nj::hd::Image &im) {   // any thread
+  if (im.levels.empty()) return nullptr;
+  @autoreleasepool {
+    const MTLPixelFormat f = im.format == nj::hd::Format::BC1   ? MTLPixelFormatBC1_RGBA
+                             : im.format == nj::hd::Format::BC3 ? MTLPixelFormatBC3_RGBA
+                                                                : MTLPixelFormatRGBA8Unorm;
+    MTLTextureDescriptor *d = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:f
+                                                                                 width:(NSUInteger)im.levels[0].w
+                                                                                height:(NSUInteger)im.levels[0].h
+                                                                             mipmapped:NO];
+    d.mipmapLevelCount = im.levels.size();
+    d.usage = MTLTextureUsageShaderRead;
+    d.storageMode = MTLStorageModeShared;
+    auto made = std::make_shared<Made>();
+    made->tex = [device() newTextureWithDescriptor:d];
+    if (!made->tex) return nullptr;
+    for (size_t i = 0; i < im.levels.size(); ++i) {
+      const nj::hd::Level &l = im.levels[i];
+      const size_t row = im.format == nj::hd::Format::RGBA8 ? (size_t)l.w * 4 : nj::hd::level_bytes(im.format, l.w, 4);
+      [made->tex replaceRegion:MTLRegionMake2D(0, 0, l.w, l.h) mipmapLevel:i withBytes:&im.data[l.at] bytesPerRow:row];
+    }
+    return made;
+  }
+}
+void hd_attach(GLuint name, const std::shared_ptr<void> &made) {
+  const auto it = s_tex.find(name);
+  if (it == s_tex.end() || !made) return;
+  it->second.tex = static_cast<Made *>(made.get())->tex;
+  it->second.levels.clear();
+}
+
 }  // namespace
 
 void textures_install() {
+  if ([device() supportsBCTextureCompression]) {
+    hle::g_hd_make = hd_make;
+    hle::g_hd_attach = hd_attach;
+  }
   glad_glGenTextures = gen_textures;
   glad_glDeleteTextures = delete_textures;
   glad_glBindTexture = bind_texture;

@@ -33,6 +33,8 @@ struct Mod {
 // Ce que les mods actives fournissent, par ordre de priorite (instantane, lu par le rendu).
 struct Index {
     std::unordered_map<std::string, std::string> textures;                       // empreinte -> png
+    // Packs made for Dolphin: tex1_* files, by nj::hd::parse_name key (made for a texture with smaller levels: "m" in front).
+    std::unordered_map<std::string, std::string> dolphin;
     std::unordered_map<std::string, std::unordered_set<std::string>> lists;      // "item" -> empreintes
     std::unordered_map<std::string, std::unordered_map<std::string, std::string>> buttons;  // style -> empreinte -> png
     std::unordered_map<std::string, std::string> extra;                          // "models/ss_pzzl.dat" -> fichier
@@ -52,6 +54,13 @@ bool remove(const std::string &id);
 void install_async(const std::string &path);
 // Etat de l'installation : en cours (nom, fraction) ou dernier resultat.
 bool install_status(std::string &name, float &fraction, std::string &message, bool &ok);
+// Texture pack made for Dolphin (.rar, runtime/hd_pack.h): installed by install_async like any mod, under this name.
+inline constexpr const char *kHdPack = "re4-hd-project";
+bool packs_supported();
+void install_cancel();                 // stops the pack being installed and removes what it had written
+bool installing_pack();
+bool pack_cut_short();                 // Nightjar was closed while installing one: the same file goes on from there
+std::string installed_archive();       // archive of the pack installed since Nightjar started, while it exists
 // Archives .njmod / .zip posees directement dans <mods> (Android : copiees par le joueur avec un
 // gestionnaire de fichiers) : installables depuis le menu ; l'archive est effacee apres l'installation.
 std::vector<std::string> archives_in_folder();

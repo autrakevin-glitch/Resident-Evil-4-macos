@@ -277,6 +277,7 @@ public:
       ensure_efb();
       begin_picture();
       if (!recipes_read_) read_recipes();
+      tidy_kept();
       waited_ms_ = 0;
       new_pipelines_ = 0;
       if (const uint32_t room = nj::perf::g_room_serial.load(std::memory_order_relaxed); room != room_) {
@@ -346,6 +347,12 @@ private:
   }
   void end_picture() {
     end_pass(MTLStoreActionDontCare);   // the next picture clears the depth
+    if (soft_n_) {
+      const auto t0 = Clock::now();
+      dispatch_group_wait(soft_group_, DISPATCH_TIME_FOREVER);
+      soft_n_ = 0;
+      stat_.smooth_ms += std::chrono::duration<double, std::milli>(Clock::now() - t0).count();   // the wait
+    }
     dispatch_semaphore_t slots = slots_;
     Shared *sh = shared_;
     [commands_ addCompletedHandler:^(id<MTLCommandBuffer> c) {
@@ -402,7 +409,7 @@ private:
     if (m.block == m.all.size())
       m.all.push_back([dev_ newBufferWithLength:std::max<size_t>(bytes, 8u << 20)
                                         options:MTLResourceStorageModeShared | MTLResourceCPUCacheModeWriteCombined]);
-    std::memcpy((uint8_t *)m.all[m.block].contents + at, data, bytes);
+    if (data) std::memcpy((uint8_t *)m.all[m.block].contents + at, data, bytes);
     m.used = at + bytes;
     return {m.all[m.block], at};
   }
@@ -724,13 +731,27 @@ fragment float4 f(constant U &u [[buffer(0)]]) { return u.color; })";
       bind_state();
       open_ = true;
     }
-    if (ready(want_.pipeline)) push(c);
-    else ++stat_.skipped;
+    if (!ready(want_.pipeline)) {
+      ++stat_.skipped;
+      return;
+    }
+    const uint32_t kept = soft_ ? kNone : resident(c);
+    if ((kept != kNone) != kept_) {   // the other vertices: same state, another buffer
+      flush();
+      kept_ = kept != kNone;
+    }
+    if (kept_) triangles(c.prim_type, kept, (uint32_t)c.verts().size());
+    else push(c);
   }
 
   void flush() {
     if (indices_.empty()) {
       vertices_.clear();
+      return;
+    }
+    static const bool apart = NJ_ENV("NJ_METAL_SMOOTHHERE") == nullptr;
+    if (apart && soft_ && !kept_ && want_.cull != 3 && near()) {
+      soften();
       return;
     }
     if (soft_ && want_.cull != 3 && near()) {
@@ -742,7 +763,7 @@ fragment float4 f(constant U &u [[buffer(0)]]) { return u.color; })";
     if (want_.cull != 3) {
       id<MTLRenderCommandEncoder> e = pass();
       send_state(e);
-      const Piece v = put(vertices_.data(), vertices_.size() * sizeof(Vertex), 16);
+      const Piece v = kept_ ? Piece{kept_buf_, 0} : put(vertices_.data(), vertices_.size() * sizeof(Vertex), 16);
       const Piece i = put(indices_.data(), indices_.size() * 4, 4);
       [e setVertexBuffer:v.buf offset:v.at atIndex:0];
       [e drawIndexedPrimitives:topo_ == 0 ? MTLPrimitiveTypeTriangle : topo_ == 1 ? MTLPrimitiveTypeLine : MTLPrimitiveTypePoint
@@ -755,6 +776,47 @@ fragment float4 f(constant U &u [[buffer(0)]]) { return u.color; })";
     vertices_.clear();
     indices_.clear();
   }
+
+  // The curved triangles are made by other cores while this one goes on with the picture: the draw is written now, with room for the most
+  // there can be, and end_picture() waits for the vertices before the GPU gets them. What is left of the room is triangles without a surface.
+  struct Soft {
+    std::vector<Vertex> v;
+    std::vector<uint32_t> i;
+    Vertex *to_v = nullptr;
+    uint32_t *to_i = nullptr;
+    size_t most_i = 0;
+  };
+  void soften() {
+    stat_.smooth_vertices += (uint32_t)vertices_.size();
+    if (soft_n_ == softs_.size()) softs_.push_back(std::make_unique<Soft>());
+    Soft *job = softs_[soft_n_++].get();
+    const size_t triangles = indices_.size() / 3, most_v = vertices_.size() + triangles * smooth::kFine;
+    job->v.swap(vertices_);
+    job->i.swap(indices_);
+    vertices_.clear();
+    indices_.clear();
+    job->most_i = triangles * smooth::kCut * smooth::kCut * 3;
+    const Piece v = put(nullptr, most_v * sizeof(Vertex), 16);
+    const Piece i = put(nullptr, job->most_i * 4, 4);
+    job->to_v = (Vertex *)((uint8_t *)v.buf.contents + v.at);
+    job->to_i = (uint32_t *)((uint8_t *)i.buf.contents + i.at);
+    id<MTLRenderCommandEncoder> e = pass();
+    send_state(e);
+    [e setVertexBuffer:v.buf offset:v.at atIndex:0];
+    [e drawIndexedPrimitives:MTLPrimitiveTypeTriangle indexCount:job->most_i indexType:MTLIndexTypeUInt32 indexBuffer:i.buf indexBufferOffset:i.at];
+    ++stat_.batches;
+    dispatch_group_async(soft_group_, soft_queue_, ^{
+      smooth::refine(job->v, job->i, 0, 0);
+      std::memcpy(job->to_v, job->v.data(), job->v.size() * sizeof(Vertex));
+      std::memcpy(job->to_i, job->i.data(), job->i.size() * 4);
+      std::memset(job->to_i + job->i.size(), 0, (job->most_i - job->i.size()) * 4);
+    });
+  }
+  std::vector<std::unique_ptr<Soft>> softs_;
+  size_t soft_n_ = 0;
+  dispatch_group_t soft_group_ = dispatch_group_create();
+  dispatch_queue_t soft_queue_ =
+      dispatch_queue_create("nightjar.smooth", dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_CONCURRENT, QOS_CLASS_USER_INTERACTIVE, 0));
 
   void send_state(id<MTLRenderCommandEncoder> e) {
     const Bindings &w = want_;
@@ -780,6 +842,54 @@ fragment float4 f(constant U &u [[buffer(0)]]) { return u.color; })";
   }
 
   // ---- vertices ------------------------------------------------------------------------------------------------------
+  // ---- vertices that stay --------------------------------------------------------------------------------------------
+  // The rooms are drawn again and again with the same vertices: they are written once and stay with the GPU. Known by their content, only for
+  // those that the shader transforms (they depend on nothing else) and that nobody changes (shared by the cache of the decoder).
+  static constexpr uint32_t kNone = ~0u, kKeptVertices = (64u << 20) / sizeof(Vertex);
+  struct Kept {
+    uint64_t seen = 0;   // last picture
+    uint32_t count = 0, first = kNone, times = 0;
+  };
+  uint32_t resident(const GxOp &c) {
+    static const bool off = NJ_ENV("NJ_METAL_NOKEEP") != nullptr;
+    if (off || !kept_buf_ || !c.geom_hash || !c.shared_vertices) return kNone;
+    const auto &src = *c.shared_vertices;
+    const uint32_t n = (uint32_t)src.size();
+    if (!n || !src[0].pretransformed) return kNone;
+    Kept &k = kept_at_[c.geom_hash];
+    if (k.count != n) k = {0, n, kNone, 0};
+    if (k.first != kNone) return k.seen = picture_, k.first;
+    if (k.seen != picture_) k.seen = picture_, ++k.times;
+    if (k.times < 3) return kNone;   // a shape that changes is drawn in two pictures at most
+    if (kept_used_ + n > kKeptVertices) return kept_full_ = true, kNone;
+    Vertex *to = (Vertex *)kept_buf_.contents + kept_used_;
+    for (uint32_t i = 0; i < n; ++i) {
+      Vertex v{};
+      vertex(src[i], v);
+      to[i] = v;
+    }
+    k.first = kept_used_;
+    kept_used_ += n;
+    return k.first;
+  }
+  // Before a picture. A full buffer is left to the pictures that still use it.
+  void tidy_kept() {
+    if (!kept_buf_ || kept_full_) {
+      kept_buf_ = [dev_ newBufferWithLength:kKeptVertices * sizeof(Vertex) options:MTLResourceStorageModeShared | MTLResourceCPUCacheModeWriteCombined];
+      kept_at_.clear();
+      kept_used_ = 0;
+      kept_full_ = false;
+    } else if (kept_at_.size() > kept_most_) {
+      for (auto it = kept_at_.begin(); it != kept_at_.end();) it = it->second.first == kNone && it->second.seen + 4 < picture_ ? kept_at_.erase(it) : std::next(it);
+      kept_most_ = kept_at_.size() + 20000;
+    }
+  }
+  std::unordered_map<uint64_t, Kept> kept_at_;
+  id<MTLBuffer> kept_buf_ = nil;
+  uint32_t kept_used_ = 0;
+  size_t kept_most_ = 20000;
+  bool kept_ = false, kept_full_ = false;
+
   void push(const GxOp &c) {
     const uint8_t prim = c.prim_type;
     if (prim < 0x80 || prim > 0xB8 || (prim & 7) != 0 || prim == 0x88) return;
@@ -787,20 +897,27 @@ fragment float4 f(constant U &u [[buffer(0)]]) { return u.color; })";
     const uint32_t n = (uint32_t)src.size(), first = (uint32_t)vertices_.size();
     vertices_.resize(first + n);
     for (uint32_t i = 0; i < n; ++i) vertex(src[i], vertices_[first + i]);
-    auto add = [&](std::initializer_list<uint32_t> l) {
-      for (uint32_t i : l) indices_.push_back(first + i);
-    };
+    triangles(prim, first, n);
+  }
+
+  void triangles(uint8_t prim, uint32_t first, uint32_t n) {
+    if (prim < 0x80 || prim > 0xB8 || (prim & 7) != 0 || prim == 0x88) return;
+    const size_t had = indices_.size();
+    indices_.resize(had + (size_t)n * 3);
+    uint32_t *const start = indices_.data() + had, *to = start;
+    const auto add = [&](uint32_t a, uint32_t b, uint32_t c) { to[0] = first + a, to[1] = first + b, to[2] = first + c, to += 3; };
     switch (prim) {
-    case 0x80: for (uint32_t q = 0; q + 3 < n; q += 4) add({q, q + 1, q + 2, q + 2, q + 3, q}); break;
-    case 0x90: for (uint32_t t = 0; t + 2 < n; t += 3) add({t, t + 1, t + 2}); break;
+    case 0x80: for (uint32_t q = 0; q + 3 < n; q += 4) add(q, q + 1, q + 2), add(q + 2, q + 3, q); break;
+    case 0x90: for (uint32_t t = 0; t + 2 < n; t += 3) add(t, t + 1, t + 2); break;
     case 0x98:
-      for (uint32_t k = 2; k < n; ++k) k % 2 ? add({k - 1, k - 2, k}) : add({k - 2, k - 1, k});
+      for (uint32_t k = 2; k < n; ++k) k % 2 ? add(k - 1, k - 2, k) : add(k - 2, k - 1, k);
       break;
-    case 0xA0: for (uint32_t k = 2; k < n; ++k) add({0, k - 1, k}); break;
-    case 0xA8: for (uint32_t k = 0; k + 1 < n; k += 2) add({k, k + 1}); break;
-    case 0xB0: for (uint32_t k = 1; k < n; ++k) add({k - 1, k}); break;
-    default: for (uint32_t k = 0; k < n; ++k) add({k}); break;
+    case 0xA0: for (uint32_t k = 2; k < n; ++k) add(0, k - 1, k); break;
+    case 0xA8: for (uint32_t k = 0; k + 1 < n; k += 2) *to++ = first + k, *to++ = first + k + 1; break;
+    case 0xB0: for (uint32_t k = 1; k < n; ++k) *to++ = first + k - 1, *to++ = first + k; break;
+    default: for (uint32_t k = 0; k < n; ++k) *to++ = first + k; break;
     }
+    indices_.resize(had + (size_t)(to - start));
   }
 
   // Characters, "improved": the triangles are cut only where one could see it, some eight metres away.

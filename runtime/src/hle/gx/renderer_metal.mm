@@ -1231,6 +1231,7 @@ fragment float4 f(constant U &u [[buffer(0)]]) { return u.color; })";
     u.fog_i[3] = (int32_t)(g_gxregs.bp[0xF0] & 0x1F);
     for (int k = 0; k < 3; ++k) u.fog_color[k] = (float)((fc >> (16 - 8 * k)) & 0xFF) / 255.f;
     u.fog_color[3] = 1.0f;
+    if (perspective_fog()) u.fog_f[2] = u.fog_f[0] * std::exp2((float)u.fog_i[3]) / (-0.5f * u.mvp[14]);
     std::copy_n(bias_, 8, u.bias);
     if (!fragment_u_.buf || std::memcmp(&u, &fu_sent_, sizeof u) != 0) {
       fragment_u_ = put(&u, sizeof u, 256);
@@ -1244,6 +1245,7 @@ fragment float4 f(constant U &u [[buffer(0)]]) { return u.color; })";
     uint64_t key = 0;
     std::string glsl_vs, glsl_fs;   // what it comes from, for the list on disk
     bool saved = false;
+    const bool foggy = fs.find("#ifndef FLAT") != std::string::npos;
   };
 
   Program *program() {
@@ -1265,7 +1267,11 @@ fragment float4 f(constant U &u [[buffer(0)]]) { return u.color; })";
     MTLBlendFactor src = MTLBlendFactorOne, dst = MTLBlendFactorZero, src_a = MTLBlendFactorOne, dst_a = MTLBlendFactorZero;
     MTLBlendOperation op = MTLBlendOperationAdd, op_a = MTLBlendOperationAdd;
     MTLColorWriteMask mask = MTLColorWriteMaskAll;
+    bool detailed = false;   // the improved characters: finer textures
+    bool flat = false;       // fog without perspective
   };
+
+  static bool perspective_fog() { return perspective() && g_gxregs.proj.m[5] != 0.0f; }
 
   Pipeline *pipeline() {
     static const MTLBlendFactor kSrc[8] = {MTLBlendFactorZero, MTLBlendFactorOne, MTLBlendFactorDestinationColor,
@@ -1282,6 +1288,8 @@ fragment float4 f(constant U &u [[buffer(0)]]) { return u.color; })";
     Blend b;
     b.mask = write_mask((c0 >> 3) & 1, write_a);
     b.on = blend || const_a;
+    b.detailed = soft_;
+    b.flat = !perspective_fog() && program_->foggy;
     if (blend && sub) {
       b.dst = MTLBlendFactorOne;
       b.op = MTLBlendOperationReverseSubtract;
@@ -1349,7 +1357,7 @@ fragment float4 f(constant U &u [[buffer(0)]]) { return u.color; })";
   static uint64_t pipeline_key(const Program *prog, const Blend &b) {
     uint64_t key = prog->key;
     for (uint64_t v : {(uint64_t)b.on, (uint64_t)b.src, (uint64_t)b.dst, (uint64_t)b.op, (uint64_t)b.src_a, (uint64_t)b.dst_a,
-                       (uint64_t)b.op_a, (uint64_t)b.mask})
+                       (uint64_t)b.op_a, (uint64_t)b.mask | (uint64_t)b.detailed << 8 | (uint64_t)b.flat << 9})
       key = (key ^ v) * 0x100000001B3ull;
     return key;
   }
@@ -1394,7 +1402,9 @@ fragment float4 f(constant U &u [[buffer(0)]]) { return u.color; })";
       ++recipes_;
       if (!p || p->vs.empty() || p->fs.empty()) continue;
       Blend b;
-      b.on = h.blend[0] != 0;
+      b.on = h.blend[0] & 1;
+      b.detailed = h.blend[0] & 2;
+      b.flat = h.blend[0] & 4;
       b.src = (MTLBlendFactor)h.blend[1];
       b.dst = (MTLBlendFactor)h.blend[2];
       b.op = (MTLBlendOperation)h.blend[3];
@@ -1438,7 +1448,8 @@ fragment float4 f(constant U &u [[buffer(0)]]) { return u.color; })";
     const Recipe h = {kRecipe,
                       text ? (uint32_t)p->glsl_vs.size() : 0,
                       text ? (uint32_t)p->glsl_fs.size() : 0,
-                      {b.on, (uint32_t)b.src, (uint32_t)b.dst, (uint32_t)b.op, (uint32_t)b.src_a, (uint32_t)b.dst_a, (uint32_t)b.op_a,
+                      {(uint32_t)b.on | (uint32_t)b.detailed << 1 | (uint32_t)b.flat << 2, (uint32_t)b.src, (uint32_t)b.dst,
+                       (uint32_t)b.op, (uint32_t)b.src_a, (uint32_t)b.dst_a, (uint32_t)b.op_a,
                        (uint32_t)b.mask},
                       p->key};
     f.write((const char *)&h, sizeof h);
@@ -1480,7 +1491,7 @@ fragment float4 f(constant U &u [[buffer(0)]]) { return u.color; })";
     const auto t0 = Clock::now();
     MTLRenderPipelineDescriptor *d = [MTLRenderPipelineDescriptor new];
     d.vertexFunction = function(p->vs, @"vmain");
-    d.fragmentFunction = function(p->fs, @"fmain");
+    d.fragmentFunction = function(std::string(b.detailed ? "#define DETAILED\n" : "") + (b.flat ? "#define FLAT\n" : "") + p->fs, @"fmain");
     MTLRenderPipelineColorAttachmentDescriptor *c = d.colorAttachments[0];
     c.pixelFormat = kColor;
     c.writeMask = b.mask;

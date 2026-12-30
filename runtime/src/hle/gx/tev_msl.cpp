@@ -96,15 +96,19 @@ struct In {
 #define uTex5 5
 #define uTex6 6
 #define uTex7 7
+#ifdef DETAILED
 #define texture(unit, uv) detailed(unit, uv)
+#else
+#define texture(unit, uv) _tex[unit].sample(_smp[unit], uv, bias(_fu->bias[unit]))
+#endif
 #define discard discard_fragment()
 struct Program {
 constant FragmentU *_fu; array<texture2d<float>, 8> _tex; array<sampler, 8> _smp;
+#ifdef DETAILED   // a second version of the shader: even unused, this costs every other pixel a third of its time
 // detail.x: how much of a rounder and sharper enlargement (Catmull-Rom, its overshoot held back), detail.y: the relief that light from above
 // would show. Both come from the texture itself, and only where it is seen enlarged.
 float4 detailed(int unit, float2 uv) {
   const float4 c = _tex[unit].sample(_smp[unit], uv, bias(_fu->bias[unit]));
-  if (_fu->detail.x <= 0) return c;
   const float2 size = float2(_tex[unit].get_width(), _tex[unit].get_height()), dx = dfdx(uv), dy = dfdy(uv);
   const float near = clamp(1.5 - max(length(dx * size), length(dy * size)), 0.0, 1.0);
   if (near <= 0) return c;
@@ -124,6 +128,7 @@ float4 detailed(int unit, float2 uv) {
   to *= 1 + clamp(dot(slope, sky) * _fu->detail.y, -0.25, 0.25);
   return float4(clamp(mix(c.rgb, to, near), 0.0, 1.0), c.a);
 }
+#endif
 vec4 gl_FragCoord; vec4 FragColor; vec4 reg[4]; vec4 texel; vec4 ras;
 vec4 vColor0; vec4 vColor1; vec3 vTex0; vec3 vTex1; vec3 vTex2; vec3 vTex3; vec3 vTex4; vec3 vTex5; vec3 vTex6; vec3 vTex7;
 )";
@@ -151,6 +156,20 @@ std::string wrap(const std::string &glsl, const char *first, const char *head, c
 }  // namespace
 
 std::string tev_vertex_msl(const std::string &glsl) { return wrap(glsl, "vec4 gx_channel(", kVertexHead, kVertexTail); }
-std::string tev_fragment_msl(const std::string &glsl) { return wrap(glsl, "void main()", kFragmentHead, kFragmentTail); }
+std::string tev_fragment_msl(const std::string &glsl) {
+  std::string t = wrap(glsl, "void main()", kFragmentHead, kFragmentTail);
+  auto all = [&t](const std::string &from, const std::string &to) {
+    for (size_t at = 0; (at = t.find(from, at)) != std::string::npos; at += to.size()) t.replace(at, from.size(), to);
+  };
+  // Fog covers the screen dozens of times: the same sums, with what does not change from one pixel to the next made beforehand
+  // (uFogF.z), and a version of its own for flat pictures, FLAT. A text that is not the one expected stays as it is.
+  const std::string test = "        if (mvp[2][3] != 0.0 && mvp[3][2] != 0.0)\n",
+                    deep = "            ze = uFogF.x * exp2(float(uFogI.w)) * (1.0 / gl_FragCoord.w) / (-0.5 * mvp[3][2]);\n",
+                    flat = "            ze = (uFogF.x * 16777216.0) / float(uFogI.y - (z24 >> uFogI.w));\n", depth = "        int z24 = int(gl_FragCoord.z * 16777216.0);\n";
+  all(depth + "        float ze;\n" + test + deep + "        else\n" + flat,
+          "        float ze;\n#ifndef FLAT\n            ze = uFogF.z / gl_FragCoord.w;\n#else\n" + depth + flat + "#endif\n");
+  all("pow(2.0, ", "exp2(");
+  return t;
+}
 
 }  // namespace nj::runtime::gx

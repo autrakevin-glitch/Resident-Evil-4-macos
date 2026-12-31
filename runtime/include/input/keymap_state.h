@@ -31,10 +31,12 @@ struct Situation {
     uint8_t ctx = CtxMenu;       // one Context
     bool text = false;           // a message waits for "accept" over the scene or the cutscene
     bool aiming = false, qte = false, binoculars = false;
+    uint8_t ask = AskNone;       // the quick-time event that waits right now
 };
 
 struct Resolved {
     uint8_t ctx = CtxMenu;       // the context that counted
+    uint8_t ask = AskNone;       // and the event
     uint64_t keys = 0;           // logical keys of the game
     float x = 0, y = 0;          // main stick
     float cx = 0, cy = 0;        // C stick
@@ -55,6 +57,14 @@ class Resolver {
     bool turn_was_ = false;
     int turn_ = 0;                    // quick turn: 1 releases CANCEL, 2 presses BACK + CANCEL
     uint32_t turn_pub_ = 0;
+    // Quick-time events
+    void step_ask(const Keymap& m, const KeyStates& k, uint8_t now, uint32_t next_pub, uint32_t last_read);
+    uint8_t ask_ = AskNone;
+    uint32_t ask_pub_ = 0;            // when it was last seen: the game takes the offer away for a moment in every picture
+    bool fresh_[kSourceCount] = {};   // pressed since the event began: it answers the event and nothing else until it is let go
+    bool ask_was_[kSourceCount] = {};
+    uint32_t down_pub_[2] = {}, both_pub_ = 0;   // the pair: last time each key was down, and when the answer was given
+    bool both_ = false;
 };
 
 // The GameCube buttons that turn these logical keys on, for the games without the table (another disc, native core).

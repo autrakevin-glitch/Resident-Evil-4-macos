@@ -9,6 +9,7 @@
 #include <string>
 #include <vector>
 
+#include "input/bindings.h"
 #include "../core/ui_gpu.h"
 #include "common/gl.h"
 #include "launcher/launcher.h"
@@ -52,6 +53,7 @@ int main(int argc, char **argv) {
     nj::runtime::Config::get().ui_language = lang;
     gfx::g_menu_style = nj::rmenu::style_of_id(argc > 4 ? argv[4] : "modern");
     gfx::set_config_path((dir + "/config.toml").c_str());
+    nj::runtime::input::bindings_load(dir + "/input.ini");
     const auto clear = [&] {   // stands for the game behind the menu
         glBindFramebuffer(GL_FRAMEBUFFER, 0);
         glViewport(0, 0, w, h);

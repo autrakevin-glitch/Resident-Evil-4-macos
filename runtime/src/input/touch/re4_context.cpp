@@ -1,4 +1,5 @@
 #include "input/re4_context.h"
+#include "input/bindings.h"
 #include "runtime/log.h"
 #include "runtime/game_version.h"
 
@@ -437,6 +438,26 @@ int re4_vib_state() {
         return 0;
     Mem mem{g_guest->mmu};
     return mem.u8(nj::runtime::ga(0x802E8B30) + 0x64);
+}
+
+uint8_t re4_ask() {
+    int b = 0;
+    if (nj::native::loaded()) {
+        NjState st;
+        if (nj::native::game_state(st)) b = st.prompt;
+    } else if (g_guest) {
+        Mem mem{g_guest->mmu};
+        if (mem.u8(kActBtn + 0x42)) b = mem.u8(kCckptActionNo);
+    }
+    switch (b) {
+    case 2: return AskTapA;
+    case 0xD: return AskTapB;
+    case 4: return AskAB;
+    case 3: return AskLR;
+    case 9: return AskL;
+    case 0xA: return AskR;
+    default: return AskNone;
+    }
 }
 
 bool re4_aiming() {

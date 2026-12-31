@@ -2,6 +2,7 @@
 #define SDL_MAIN_HANDLED
 #include <SDL.h>
 
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
@@ -211,6 +212,88 @@ int main() {
         t.up("MB_RIGHT"); t.up("SPACE"); t.down("E"); t.down("LSHIFT"); t.tick(6);
         CHECK(t.has(LK_A) && t.has(LK_B) && !t.has(LK_LB));
     }
+    // the events that wait for a tap or a pair have keys of their own
+    for (uint8_t ctx : {(uint8_t)CtxScene, (uint8_t)CtxCutscene}) {
+        auto rig = [&](uint8_t ask) { Rig t(ctx); t.s.ask = ask; t.s.qte = true; t.tick(8); return t; };
+        auto tap = [](Rig& t, const char* k, int on = 4, int off = 4) { t.down(k); t.tick(on); t.up(k); t.tick(off); };
+        {   // running from the boulder: D again and again, and Leon does not walk sideways; E is not wanted
+            Rig t = rig(AskTapA);
+            for (int i = 0; i < 10; ++i) tap(t, "D");
+            CHECK(t.presses[LK_A] == 10 && t.r.x == 0);
+            const int n = t.presses[LK_A];
+            tap(t, "E"); tap(t, "MB_LEFT"); tap(t, "LSHIFT"); tap(t, "A");
+            CHECK(t.presses[LK_A] == n && t.presses[LK_CK] == n);
+            for (int i = 0; i < 10; ++i) tap(t, "D", 2, 2);   // 15 a second: none is lost
+            t.tick(30);
+            CHECK(t.presses[LK_A] == n + 10);
+            t.down("D"); t.tick(60);   // held: one press
+            CHECK(t.presses[LK_A] == n + 11);
+        }
+        {   // the B of El Gigante's back
+            Rig t = rig(AskTapB);
+            tap(t, "D"); tap(t, "D"); tap(t, "LSHIFT");
+            CHECK(t.presses[LK_B] == 2 && t.presses[LK_A] == 0);
+        }
+        struct Pair { uint8_t ask; const char *a, *b; int ka, kb; const char *old_a, *old_b; };
+        for (const Pair& p : {Pair{AskAB, "A", "D", LK_A, LK_B, "E", "LSHIFT"}, Pair{AskLR, "MB_LEFT", "MB_RIGHT", LK_LB, LK_RB, "SPACE", "F"}}) {
+            auto won = [&](const Rig& t) { return t.presses[p.ka] == 1 && t.presses[p.kb] == 1; };
+            auto nothing = [&](const Rig& t) { return t.presses[p.ka] == 0 && t.presses[p.kb] == 0; };
+            for (int gap = 0; gap <= 5; ++gap)   // up to 80 ms apart, even if the first is let go
+                for (int swap = 0; swap < 2; ++swap)
+                    for (int brief = 0; brief < 2; ++brief) {
+                        Rig t = rig(p.ask);
+                        const char *x = swap ? p.b : p.a, *y = swap ? p.a : p.b;
+                        t.down(x); t.tick(brief ? 1 : gap); if (brief) { t.up(x); t.tick(std::max(0, gap - 1)); }
+                        t.down(y); t.tick(6);
+                        CHECK(won(t) && t.r.x == 0 && !t.r.aim && !t.presses[LK_FIRE] && !t.presses[LK_KAMAE]);
+                    }
+            { Rig t = rig(p.ask); t.down(p.a); t.tick(40); t.down(p.b); t.tick(6); CHECK(won(t)); }        // one kept down, then the other: like the pad
+            { Rig t = rig(p.ask); tap(t, p.a, 2, 20); tap(t, p.b, 2, 20); CHECK(nothing(t)); }              // one after the other: no
+            { Rig t = rig(p.ask); t.down(p.a); t.tick(60); CHECK(nothing(t)); }
+            { Rig t = rig(p.ask); t.down(p.old_a); t.down(p.old_b); t.tick(20); CHECK(nothing(t)); }        // the keys of before
+            {   // both held from before: not answered by themselves, answered by a new press of one
+                Rig t(ctx);
+                t.down(p.a); t.down(p.b); t.tick(20);
+                const int a0 = t.presses[p.ka], b0 = t.presses[p.kb];
+                t.s.ask = p.ask; t.s.qte = true; t.tick(30);
+                CHECK(t.presses[p.ka] == a0 && t.presses[p.kb] == b0);
+                t.up(p.b); t.tick(4); t.down(p.b); t.tick(6);
+                CHECK(t.presses[p.ka] == a0 + 1 && t.presses[p.kb] == b0 + 1);
+            }
+            {   // the offer is taken away for an instant in every picture
+                Rig t = rig(p.ask);
+                t.down(p.a); t.tick(1); t.s.ask = AskNone; t.tick(1); t.s.ask = p.ask; t.down(p.b); t.tick(6);
+                CHECK(won(t));
+                t.s.ask = AskNone; t.s.qte = false; t.tick(30);   // over: what is still down does not shoot, and walking and aiming go on
+                CHECK(!t.presses[LK_FIRE] && (p.ask != AskLR || ctx != CtxScene || t.r.aim));
+                t.up(p.a); t.up(p.b); t.tick(6); t.down(p.a); t.tick(6);
+                CHECK(p.ask != AskLR || ctx != CtxScene || t.presses[LK_FIRE] == 1);
+                CHECK(p.ask != AskAB || t.r.x == -1);
+                CHECK(t.presses[p.ka] == 1);
+            }
+        }
+        { Rig t = rig(AskL); tap(t, "MB_RIGHT"); CHECK(!t.presses[LK_LB] && !t.presses[LK_RB]); tap(t, "MB_LEFT"); CHECK(t.presses[LK_LB] == 1 && !t.presses[LK_RB]); }
+        { Rig t = rig(AskR); tap(t, "MB_LEFT"); CHECK(!t.presses[LK_LB] && !t.presses[LK_RB]); tap(t, "MB_RIGHT"); CHECK(t.presses[LK_RB] == 1 && !t.presses[LK_LB]); }
+        {   // the picture and the keys are the same, also with keys of the player and with empty boxes
+            Keymap m = default_keymap();
+            for (int v = 0; v < 4; ++v) {
+                if (v == 1) { m.slot[ActQteTap][0] = parse_source("G"); m.slot[ActQteAB][0] = parse_source("Z"); m.slot[ActQteLR][1] = parse_source("SPACE"); }
+                if (v == 2) { m.slot[ActQteTap][0] = Source{}; m.slot[ActQteAB][0] = Source{}; m.slot[ActQteLR][1] = Source{}; }
+                if (v == 3) for (int a : {ActQteTap, ActQteAB, ActQteLR}) m.slot[a][0] = m.slot[a][1] = Source{};
+                const struct { uint8_t ask; int b[2]; uint64_t want; } all[] = {{AskTapA, {PbA, PbA}, lk(LK_A)}, {AskTapB, {PbB, PbB}, lk(LK_B)},
+                    {AskAB, {PbA, PbB}, lk(LK_A) | lk(LK_B)}, {AskLR, {PbL, PbR}, lk(LK_LB) | lk(LK_RB)}, {AskL, {PbL, PbL}, lk(LK_LB)}, {AskR, {PbR, PbR}, lk(LK_RB)}};
+                for (const auto& q : all) {
+                    Rig t = rig(q.ask);
+                    t.m = m; t.tick(2);
+                    bool got = false;
+                    for (int b : q.b) { const PromptKeys k = prompt_keys(b, m, t.s); CHECK(k.n == 1); if (k.n) t.ks->press(k.src[0]); }
+                    for (int i = 0; i < 6; ++i) { t.tick(); got = got || (t.game & q.want) == q.want; }
+                    CHECK(got);
+                }
+            }
+        }
+    }
+    CHECK(find_conflict(def, ActQteTap, parse_source("D")) < 0 && find_conflict(def, ActQteAB, parse_source("W")) < 0 && find_conflict(def, ActRight, parse_source("D")) < 0);
     {   // the menus work with an empty map, and their fixed keys give way
         Rig t(CtxMenu);
         t.m = Keymap{};

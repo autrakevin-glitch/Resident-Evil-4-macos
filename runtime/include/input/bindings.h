@@ -23,7 +23,12 @@ enum LKey : int {
 constexpr uint64_t lk(int i) { return 1ull << i; }
 
 // When an action listens. An action can listen in several.
-enum Context : uint8_t { CtxScene = 1, CtxCutscene = 2, CtxMenu = 4 };
+// The last three are the moments when the game waits for a quick-time event (Ask): their keys may be used for anything else too.
+enum Context : uint8_t { CtxScene = 1, CtxCutscene = 2, CtxMenu = 4, CtxAskTap = 8, CtxAskAB = 16, CtxAskLR = 32 };
+
+// What the action the game is offering wants from the pad. It is the number of the button in the game's own list (cActionButton::set):
+// 2 and 0xD: A or B again and again; 4: A and B together; 3: L and R together; 9 and 0xA: L or R alone.
+enum Ask : uint8_t { AskNone, AskTapA, AskTapB, AskAB, AskLR, AskL, AskR, AskCount };
 
 enum Act : int {
     ActForward, ActBack, ActLeft, ActRight, ActRun, ActQuickTurn, ActInteract,
@@ -31,6 +36,7 @@ enum Act : int {
     ActAshley, ActInventory, ActMap, ActPause,
     ActLookUp, ActLookDown, ActLookLeft, ActLookRight,
     ActSkip,
+    ActQteTap, ActQteAB, ActQteLR,   // the two keys of ActQteAB and ActQteLR are pressed together: not two ways of doing the same
     ActMenuUp, ActMenuDown, ActMenuLeft, ActMenuRight, ActMenuAccept, ActMenuBack, ActMenuMove, ActMenuExamine, ActMenuPrev, ActMenuNext,
     ActCount
 };
@@ -67,6 +73,9 @@ bool source_reserved(const Source& s);          // F10 (menu), F11, F12 (tests),
 // the file has no usable line (missing, damaged): `m` is then the default map.
 bool read_keymap(const std::string& path, Keymap& m, int* lines = nullptr);
 bool write_keymap(const std::string& path, const Keymap& m);   // through a temporary file: never half written
+
+// Keys of the quick-time events. An empty box counts as the other one, two empty boxes as the default: an event can always be passed.
+Source ask_source(const Keymap& m, int act, int slot);
 
 // The other action that already answers to `s` in a context `a` shares, or -1.
 int find_conflict(const Keymap& m, int a, const Source& s);

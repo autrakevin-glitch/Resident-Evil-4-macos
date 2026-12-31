@@ -9,6 +9,7 @@
 #include <string>
 
 #include "../launcher/i18n.h"
+#include "input/re4_context.h"
 #include "runtime/gfx_settings.h"
 
 namespace nj::runtime::input {
@@ -21,8 +22,8 @@ int key_of(const Keymap& m, int act) {
     return -1;
 }
 
-std::atomic<uint64_t> g_now[PbCount];
-std::atomic<uint8_t> g_count[PbCount];
+std::atomic<uint64_t> g_now[AskCount][PbCount];   // one set for each quick-time event: which one it is, is only known when the picture is drawn
+std::atomic<uint8_t> g_count[AskCount][PbCount];
 
 }  // namespace
 
@@ -35,6 +36,18 @@ PromptKeys prompt_keys(int b, const Keymap& m, const Situation& s) {
         }
     };
     const bool menu = s.ctx == CtxMenu;
+    if (!menu && s.ask != AskNone) {   // the keys that answer the quick-time event (Resolver::step_ask)
+        const bool tap = s.ask == AskTapA || s.ask == AskTapB;
+        if ((s.ask == AskTapA && b == PbA) || (s.ask == AskTapB && b == PbB)) {
+            const int i = source_index(ask_source(m, ActQteTap, 0));
+            give({i >= 0 ? i : source_index(ask_source(m, ActQteTap, 1))});
+            return out;
+        }
+        if (!tap && (s.ask == AskAB ? b == PbA || b == PbB : b == PbL || b == PbR)) {
+            give({source_index(ask_source(m, s.ask == AskAB ? ActQteAB : ActQteLR, b == PbB || b == PbR))});
+            return out;
+        }
+    }
     auto act = [&](int scene, int in_menu) { give({key_of(m, menu ? in_menu : scene)}); };
     switch (b) {
     case PbA:
@@ -78,19 +91,29 @@ void prompts_publish(const Keymap& m, Situation s, uint8_t ctx, uint32_t ms) {
     const int mode = gfx::g_button_prompts;
     const bool on = mode == 1 || (mode == 0 && kb);
     g_keys.store(on, std::memory_order_relaxed);
-    for (int b = 0; b < PbCount; ++b) {
-        const PromptKeys k = on ? prompt_keys(b, m, s) : PromptKeys{};
-        g_count[b].store(0, std::memory_order_release);
-        g_now[b].store(k.packed(), std::memory_order_release);
-        g_count[b].store(k.n, std::memory_order_release);
+    for (int a = 0; a < AskCount; ++a) {
+        s.ask = (uint8_t)a;
+        for (int b = 0; b < PbCount; ++b) {
+            const PromptKeys k = on ? prompt_keys(b, m, s) : PromptKeys{};
+            g_count[a][b].store(0, std::memory_order_release);
+            g_now[a][b].store(k.packed(), std::memory_order_release);
+            g_count[a][b].store(k.n, std::memory_order_release);
+        }
     }
 }
 
 PromptKeys prompt_now(int b) {
     PromptKeys k;
     if (b < 0 || b >= PbCount) return k;
-    k.n = g_count[b].load(std::memory_order_acquire);
-    const uint64_t v = g_now[b].load(std::memory_order_acquire);
+    // The event is read from the game here: the first picture of the offer already has the right key, and so has the last one, which is
+    // drawn when the game has taken the offer away.
+    static std::atomic<uint32_t> last{0};   // ms << 3 | ask
+    const uint32_t ms = SDL_GetTicks() & 0x1FFFFFFF;
+    uint8_t a = re4_ask();
+    if (a != AskNone) last.store(ms << 3 | a, std::memory_order_relaxed);
+    else if (const uint32_t l = last.load(std::memory_order_relaxed); ms - (l >> 3) < 100) a = l & 7;
+    k.n = g_count[a][b].load(std::memory_order_acquire);
+    const uint64_t v = g_now[a][b].load(std::memory_order_acquire);
     for (int i = 0; i < 4; ++i) k.src[i] = (uint16_t)(v >> (16 * i));
     return k;
 }

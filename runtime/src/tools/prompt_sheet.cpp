@@ -18,7 +18,7 @@ int main(int argc, char** argv) {
     struct Box { int b; float w, h; };
     const Box kBoxes[] = {{PbA, 32, 32}, {PbB, 36, 36}, {PbX, 24, 32}, {PbY, 36, 25}, {PbL, 59, 51}, {PbStart, 47, 23}};
     const char* keys[] = {"E", "Q", "W", "M", "8", "G", "R", "S", "LSHIFT", "SPACE", "RETURN", "TAB", "ESCAPE", "LCONTROL", "LALT", "BACKSPACE", "DELETE", "HOME", "PGUP", "UP", "F5", "KEYPAD 5", "[", "MB_LEFT", "MB_RIGHT", "MB_MIDDLE", "MB_X1", "MA_WU", "MA_WD"};
-    const int n = (int)std::size(keys), S = argc > 3 ? atoi(argv[3]) : 3, W = 8 * 64 * S, H = ((n + 7) / 8 * 2 + 4) * 56 * S;
+    const int n = (int)std::size(keys), S = argc > 3 ? atoi(argv[3]) : 3, W = 8 * 64 * S, H = ((n + 7) / 8 * 2 + 5) * 56 * S;
     std::vector<uint8_t> px((size_t)W * H * 4);
     for (size_t i = 0; i < px.size(); i += 4) { px[i] = 70; px[i + 1] = 62; px[i + 2] = 50; px[i + 3] = 255; }
     auto put = [&](int col, int row, const Box& b, const PromptKeys& k) {
@@ -48,6 +48,17 @@ int main(int argc, char** argv) {
         col = 0;
         const Box all[] = {{PbA, 32, 32}, {PbB, 36, 36}, {PbX, 24, 32}, {PbY, 36, 25}, {PbL, 59, 51}, {PbR, 59, 48}, {PbStick, 48, 48}, {ctx ? PbStart : PbCStick, ctx ? 47.f : 32.f, ctx ? 23.f : 32.f}};
         for (const Box& b : all) put(col++, row + (ctx == CtxScene ? 0 : ctx == CtxMenu ? 1 : ctx == CtxCutscene ? 2 : 3), b, prompt_keys(b.b, m, s));
+    }
+    // quick-time actions: tap A, tap B, A + B, L + R, L alone, R alone
+    col = 0;
+    for (uint8_t ask : {AskTapA, AskTapB, AskAB, AskLR, AskL, AskR}) {
+        Situation s;
+        s.ctx = CtxScene;
+        s.ask = ask;
+        static const Box a{PbA, 32, 32}, b{PbB, 36, 36}, l{PbL, 59, 51}, r{PbR, 59, 48};
+        const bool lr = ask >= AskLR, first = ask != AskTapB && ask != AskR, second = ask != AskTapA && ask != AskL;
+        if (first) put(col++, row + 4, lr ? l : a, prompt_keys(lr ? PbL : PbA, m, s));
+        if (second) put(col++, row + 4, lr ? r : b, prompt_keys(lr ? PbR : PbB, m, s));
     }
     FILE* f = std::fopen(argv[1], "wb");
     if (!f) return 1;

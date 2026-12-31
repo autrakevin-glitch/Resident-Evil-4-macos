@@ -54,6 +54,47 @@ void KeyStates::step(uint32_t next_pub, uint32_t last_read, uint32_t ms) {
     }
 }
 
+namespace {
+int ask_action(uint8_t ask) { return ask == AskTapA || ask == AskTapB ? ActQteTap : ask == AskAB ? ActQteAB : ActQteLR; }
+constexpr uint32_t kAskHold = 6;   // publications, 0.1 s
+}  // namespace
+
+// The keys of a quick-time event. One that was already down when the event began goes on with what it was doing (walking, aiming) and
+// does not answer until it is pressed again. For a pair the game wants one new press while the other button is down: a key let go up to
+// 0.1 s before still counts, and the answer is one press of both buttons at once.
+void Resolver::step_ask(const Keymap& m, const KeyStates& k, uint8_t now, uint32_t next_pub, uint32_t last_read) {
+    if (now == AskNone && ask_ != AskNone && next_pub - ask_pub_ < kAskHold) now = ask_;
+    else if (now != AskNone) ask_pub_ = next_pub;
+    if (now != ask_) {
+        if (now == AskNone || ask_ == AskNone || ask_action(now) != ask_action(ask_)) {
+            for (int i = 0; i < kSourceCount; ++i) {
+                if (fresh_[i] && k.on(i)) stale_[i] = true;   // the click that dodged does not shoot
+                fresh_[i] = false;
+                ask_was_[i] = k.on(i);
+            }
+            both_ = false;
+            down_pub_[0] = down_pub_[1] = next_pub - 1000;
+        }
+        ask_ = now;
+    }
+    if (ask_ == AskNone) return;
+    const int act = ask_action(ask_);
+    bool pressed = false;
+    for (int j = 0; j < 2; ++j) {
+        const int i = source_index(ask_source(m, act, j));
+        if (i < 0) continue;
+        if (k.on(i) && !ask_was_[i]) fresh_[i] = pressed = true;
+        if (k.on(i)) down_pub_[j] = next_pub;
+        else fresh_[i] = false;
+    }
+    for (int i = 0; i < kSourceCount; ++i) ask_was_[i] = k.on(i);
+    if (both_ && last_read >= both_pub_) both_ = false;
+    if (pressed && next_pub - down_pub_[0] <= kAskHold && next_pub - down_pub_[1] <= kAskHold) {
+        both_ = true;
+        both_pub_ = next_pub;
+    }
+}
+
 Resolved Resolver::step(const Keymap& m, const KeyStates& k, const Situation& now, uint32_t next_pub, uint32_t last_read) {
     // A message only counts as a menu once it has waited for 0.2 s: the label of an offered action stays for a moment after the
     // offer is gone, and the player must not stop there.
@@ -73,6 +114,8 @@ Resolved Resolver::step(const Keymap& m, const KeyStates& k, const Situation& no
         if (!was_[i]) stale_[i] = false;
     }
 
+    step_ask(m, k, s.ctx == CtxMenu ? (uint8_t)AskNone : s.ask, next_pub, last_read);
+
     bool on[ActCount] = {};
     bool bound[kSourceCount] = {};
     for (int a = 0; a < ActCount; ++a) {
@@ -82,6 +125,7 @@ Resolved Resolver::step(const Keymap& m, const KeyStates& k, const Situation& no
             const int i = source_index(src);
             if (i < 0) continue;
             bound[i] = true;
+            if (fresh_[i]) continue;   // it is answering a quick-time event
             // Run is also "cancel": coming back by itself it would answer No to the question that is just opening. It waits
             // until the scene has lasted a moment (0.3 s), and in cutscenes it needs a new press.
             const bool held = a == ActRun ? s.ctx == CtxScene && (int32_t)(next_pub - run_pub_) >= 0 : d.hold;
@@ -110,7 +154,21 @@ Resolved Resolver::step(const Keymap& m, const KeyStates& k, const Situation& no
     r.cy = (float)(on[ActZoomIn] || on[ActLookUp]) - (float)(on[ActZoomOut] || on[ActLookDown]);
     r.cx = (float)on[ActLookRight] - (float)on[ActLookLeft];
 
-    if (s.qte) {   // quick-time events ask for buttons, not for actions
+    r.ask = ask_;
+    if (ask_ != AskNone) {   // only the keys of the event answer it, the ones the picture shows
+        auto down = [&](int j) { const int i = source_index(ask_source(m, ask_action(ask_), j)); return i >= 0 && fresh_[i]; };
+        uint64_t mine = 0, give = 0;
+        switch (ask_) {
+        case AskTapA: mine = lk(LK_A) | lk(LK_CK) | lk(LK_OK); if (down(0) || down(1)) give = mine; break;
+        case AskTapB: mine = give = lk(LK_B); if (!down(0) && !down(1)) give = 0; break;
+        case AskAB: mine = lk(LK_A) | lk(LK_B) | lk(LK_OK); if (both_) give = lk(LK_A) | lk(LK_B); break;
+        case AskLR: mine = lk(LK_LB) | lk(LK_RB); if (both_) give = mine; break;
+        case AskL: mine = lk(LK_LB) | lk(LK_RB); if (down(0)) give = lk(LK_LB); break;
+        case AskR: mine = lk(LK_LB) | lk(LK_RB); if (down(1)) give = lk(LK_RB); break;
+        }
+        r.keys = (r.keys & ~mine) | give;
+        r.any = r.any || give;
+    } else if (s.qte) {   // the others ask for buttons, not for actions
         if (on[ActInteract] || on[ActFire]) r.keys |= lk(LK_A);
         if (on[ActRun] || on[ActReload]) r.keys |= lk(LK_B);
         if (on[ActAim]) r.keys |= lk(LK_RB);

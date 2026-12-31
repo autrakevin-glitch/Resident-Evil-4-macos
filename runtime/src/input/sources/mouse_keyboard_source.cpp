@@ -90,7 +90,8 @@ Situation situation() {
     Situation s;
     const Re4Context c = re4_context_read();
     if (!c.valid) return s;
-    s.qte = c.qte != Re4Qte::None;
+    s.ask = re4_ask();
+    s.qte = c.qte != Re4Qte::None || s.ask != AskNone;
     s.ctx = c.mode == Re4Mode::Gameplay && c.player ? CtxScene : c.mode == Re4Mode::Event || c.mode == Re4Mode::Movie ? CtxCutscene : CtxMenu;
     // The label of an offered action (TAKE, CHECK) is a message too, but the player goes on walking.
     s.text = c.text_wait && !c.prompt && !s.qte;
@@ -190,6 +191,73 @@ uint32_t wii_now_ms() {
 }
 bool wii_pointer_target() { return g_on_target.load(); }
 
+#ifdef NJ_DEVTOOLS
+// NJ_QTETEST=new|old|oldpair|none|held|one (tests): answers the quick-time events with the keys of now, those of before (oldpair: only for
+// the pairs), no key, keys held from before the event, or one key of the pair. In the rooms of the boulder it starts the boulder. Writes what the game asks and what happens.
+static void qte_test(KeyStates& ks, uint8_t room_ctx) {
+    static const char* const mode = NJ_ENV("NJ_QTETEST");
+    if (!mode || !g_guest) return;
+    auto& m = g_guest->mmu;
+    const std::string how = mode;
+    static uint32_t scene_since = 0, n = 0, started = 0, started_room = 0;
+    static uint8_t last = AskNone;
+    static bool dead = false;
+    const uint32_t t = SDL_GetTicks();
+    const Re4Context c = re4_context_read();
+    const uint8_t ask = re4_ask();
+    static uint32_t ask_seen = 0;
+    if (ask) ask_seen = t;
+    const uint8_t a = ask ? ask : t - ask_seen < 100 ? last : (uint8_t)AskNone;
+    if (room_ctx != CtxScene) scene_since = t;
+    if (c.room != started_room) { started = 0; started_room = c.room; scene_since = t; dead = false; }
+    if ((c.room == 0x106 || c.room == 0x10a) && !started && t - scene_since > 500) started = t;
+    static bool walking = false;
+    const bool walk = started && !ask && (t - started) / 3000 % 2 == 0;
+    if (walk != walking) { walking = walk; if (walk) ks.press(source_index(parse_source("W"))); else ks.release(source_index(parse_source("W"))); }
+    if (static const char* const scene = NJ_ENV("NJ_QTEROOM"); scene && c.room == (int)std::strtol(scene, nullptr, 16)) {   // its scene is played, not skipped (room 104: bit 31 = the game took the dodge as good)
+        static uint32_t was = ~0u;
+        const uint32_t f = m.read32(m.read32(nj::runtime::ga(0x80314BC8)) + 0x174) & 0x84000000;
+        if (f != was) NJ_LOG << "[QTE] scene: " << (f >> 31 ? "dodged" : "not dodged") << (f & 0x04000000 ? ", asks L+R" : ", asks A+B") << " ms " << t << std::endl;
+        was = f;
+    }
+    static uint32_t told = 0;
+    if (started && t - told > 700 && t - started < 20000) {
+        told = t;
+        const uint32_t mgr = nj::runtime::ga(0x802DE700), arr = m.read32(mgr), count = m.read32(mgr + 4), size = m.read32(mgr + 8), pl = m.read32(nj::runtime::ga(0x803159F4));
+        for (uint32_t i = 0; i < count && i < 1024; ++i)
+            if (const uint32_t e = arr + i * size; (m.read32(e) & 1) && m.read8(e + 0x100) == 0x4a)
+                NJ_LOG << "[QTE] rock " << i << std::hex << " fl " << m.read32(e) << " fc " << m.read32(e + 0xFC) << " 3c8 " << m.read32(e + 0x3C8) << std::dec << " pos " << m.read_f32(e + 0x94)
+                       << " " << m.read_f32(e + 0x98) << " " << m.read_f32(e + 0x9C) << " Leon " << m.read_f32(pl + 0x94) << " " << m.read_f32(pl + 0x9C) << std::hex << " " << m.read32(pl + 0xFC) << std::dec << std::endl;
+    }
+    if (c.death && !dead) NJ_LOG << "[QTE] Leon is dead, room " << std::hex << c.room << std::dec << ", " << (t - started) << " ms after the start" << std::endl;
+    dead = c.death;
+    static const char* const names[] = {"-", "tap A", "tap B", "A+B", "L+R", "L", "R"};
+    auto idx = [](const char* k) { return source_index(parse_source(k)); };
+    static int down[2] = {-1, -1};
+    auto set = [&](int j, int i, bool on) {
+        if (down[j] >= 0 && (!on || down[j] != i)) { ks.release(down[j]); down[j] = -1; }
+        if (on && down[j] < 0) { ks.press(i); down[j] = i; }
+    };
+    if (a != last) {
+        NJ_LOG << "[QTE] asks " << names[a] << " kind " << c.prompt_kind << " room " << std::hex << c.room << std::dec << " hp " << c.hp << " ms " << t;
+        for (int b : {PbA, PbB, PbL, PbR}) { const PromptKeys k = prompt_now(b); NJ_LOG << " " << k.src[0]; }
+        NJ_LOG << std::endl;
+        last = a;
+        n = 0;
+        if (how != "held") { set(0, 0, false); set(1, 0, false); }
+    }
+    if (how == "held" && started) { set(0, idx("A"), true); set(1, idx("D"), true); return; }
+    if (a == AskNone) return;
+    ++n;
+    const bool tap = a == AskTapA || a == AskTapB, ab = a == AskAB, before = how == "old" || (how == "oldpair" && !tap);
+    if (how == "none") return;
+    if (tap) { set(0, idx(before ? (a == AskTapA ? "E" : "LSHIFT") : "D"), n / 4 % 2); return; }
+    if (n < 8) return;
+    set(0, idx(before ? (ab ? "E" : "SPACE") : ab ? "A" : "MB_LEFT"), n < 20 && a != AskR);
+    set(1, idx(before ? (ab ? "LSHIFT" : "F") : ab ? "D" : "MB_RIGHT"), n >= 11 && n < 20 && a != AskL && how != "one");
+}
+#endif
+
 void KbmSource::poll(PadState pads[4]) {
     // Menu F10 ouvert : la souris et le clavier sont a lui, le jeu recoit une manette au repos.
     if (nj::runtime::gfx::g_menu_open) {
@@ -208,8 +276,12 @@ void KbmSource::poll(PadState pads[4]) {
     KeyStates& ks = key_states();
     ks.step(next_pub, last_read, SDL_GetTicks());
     Situation sit = situation();
+#ifdef NJ_DEVTOOLS
+    qte_test(ks, sit.ctx);
+#endif
     const Resolved r = resolver.step(keymap(), ks, sit, next_pub, last_read);
     sit.ctx = r.ctx;
+    sit.qte = sit.qte || r.ask != AskNone;
     if (r.any) nj::runtime::gfx::g_last_device = 0;   // comme LastUsedDevice de l'UHD
     pads[0].keys = r.keys;
     prompts_publish(keymap(), sit, r.ctx, SDL_GetTicks());
@@ -219,7 +291,7 @@ void KbmSource::poll(PadState pads[4]) {
 
     // NJ_SKIPSCENES=<seconds> (tests): once Leon has been on the screen, whatever takes the game away from him is skipped or closed.
     static const char* const skip = NJ_ENV("NJ_SKIPSCENES");
-    if (skip && SDL_GetTicks() < 1000u * (uint32_t)std::atoi(skip)) {
+    if (skip && SDL_GetTicks() < 1000u * (uint32_t)std::atoi(skip) && !(NJ_ENV("NJ_QTEROOM") && re4_context_read().room == (int)std::strtol(NJ_ENV("NJ_QTEROOM"), nullptr, 16))) {
         static bool played = false;
         static unsigned n = 0;
         if (sit.ctx == CtxScene) played = true;

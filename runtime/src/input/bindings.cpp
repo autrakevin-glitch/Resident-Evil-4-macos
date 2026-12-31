@@ -20,7 +20,7 @@ namespace {
 
 constexpr uint8_t S = CtxScene, C = CtxCutscene, M = CtxMenu;
 constexpr const char *GMove = N_("Movement"), *GFight = N_("Combat"), *GOther = N_("Inventory and commands"), *GCam = N_("Camera with keys"),
-                     *GCut = N_("Cutscenes"), *GMenu = N_("Game menus");
+                     *GCut = N_("Cutscenes"), *GQte = N_("Quick-time actions"), *GMenu = N_("Game menus");
 
 // What each logical key does was read in the game's own code (USA): RUN is not tested anywhere, running and the 180 turn look at
 // CANCEL; reloading is KEY_B while KAMAE is held (0x8013F328); the knife is KAMAE_KNIFE alone. LB is left out of the knife on
@@ -30,13 +30,13 @@ const Action kActions[ActCount] = {
     {"MOVE_BACK", N_("Backward"), GMove, nullptr, S | C, true, 0, {"S", "DOWN"}},
     {"MOVE_LEFT", N_("Turn left"), GMove, nullptr, S | C, true, 0, {"A", "LEFT"}},
     {"MOVE_RIGHT", N_("Turn right"), GMove, nullptr, S | C, true, 0, {"D", "RIGHT"}},
-    {"RUN", N_("Run"), GMove, N_("Hold it while moving forward. In quick events it is button B."), S | C, true, lk(LK_RUN) | lk(LK_CANCEL), {"LSHIFT", nullptr}},
+    {"RUN", N_("Run"), GMove, N_("Hold it while moving forward."), S | C, true, lk(LK_RUN) | lk(LK_CANCEL), {"LSHIFT", nullptr}},
     {"QUICK_TURN", N_("Quick turn"), GMove, N_("Turns around at once, without having to walk backward."), S, false, 0, {"Q", nullptr}},
-    {"INTERACT", N_("Interact"), GMove, N_("Doors, items, kicks, talking. In quick events it is button A."), S | C, false, lk(LK_CK) | lk(LK_A) | lk(LK_OK), {"E", nullptr}},
-    {"AIM", N_("Aim"), GFight, N_("Hold it. In quick events it is button R."), S | C, true, lk(LK_KAMAE), {"MB_RIGHT", nullptr}},
+    {"INTERACT", N_("Interact"), GMove, N_("Doors, items, kicks, talking."), S | C, false, lk(LK_CK) | lk(LK_A) | lk(LK_OK), {"E", nullptr}},
+    {"AIM", N_("Aim"), GFight, N_("Hold it to aim."), S | C, true, lk(LK_KAMAE), {"MB_RIGHT", nullptr}},
     {"FIRE", N_("Fire"), GFight, N_("Shoots while aiming; slashes with the knife out."), S | C, false, lk(LK_FIRE), {"MB_LEFT", nullptr}},
     {"RELOAD", N_("Reload"), GFight, N_("Works while aiming, like in the original game."), S, false, lk(LK_B), {"R", nullptr}},
-    {"KNIFE", N_("Knife"), GFight, N_("Hold it and slash with Fire. In quick events it is button L."), S | C, true, lk(LK_KNIFE), {"SPACE", "MB_MIDDLE"}},
+    {"KNIFE", N_("Knife"), GFight, N_("Hold it and slash with Fire."), S | C, true, lk(LK_KNIFE), {"SPACE", "MB_MIDDLE"}},
     {"ZOOM_IN", N_("Zoom in"), GFight, N_("Rifle scope and binoculars."), S, false, 0, {"MA_WU", nullptr}},
     {"ZOOM_OUT", N_("Zoom out"), GFight, N_("Rifle scope and binoculars."), S, false, 0, {"MA_WD", nullptr}},
     {"PARTNER", N_("Command Ashley"), GOther, N_("Wait, follow me or hide, depending on the moment."), S, false, lk(LK_ASHLEY), {"F", "MB_X1"}},
@@ -48,6 +48,9 @@ const Action kActions[ActCount] = {
     {"LOOK_LEFT", N_("Look left"), GCam, N_("For looking around without the mouse."), S, true, 0, {nullptr, nullptr}},
     {"LOOK_RIGHT", N_("Look right"), GCam, N_("For looking around without the mouse."), S, true, 0, {nullptr, nullptr}},
     {"SKIP", N_("Skip cutscene"), GCut, N_("Only where the game allows it."), C, false, lk(LK_EV_CANCEL) | lk(LK_ST), {"ESCAPE", "RETURN"}},
+    {"QTE_TAP", N_("Tap quickly"), GQte, N_("Running from the boulder and the like: press it again and again. Either of the two keys."), CtxAskTap, false, 0, {"D", nullptr}},
+    {"QTE_AB", N_("Two keys together (A + B)"), GQte, N_("Dodging and other sudden moments: both keys at the same time."), CtxAskAB, false, 0, {"A", "D"}},
+    {"QTE_LR", N_("Two keys together (L + R)"), GQte, N_("The other pair for dodging: both at the same time. When only L or R is asked for, the first or the second."), CtxAskLR, false, 0, {"MB_LEFT", "MB_RIGHT"}},
     {"MENU_UP", N_("Up"), GMenu, nullptr, M, false, lk(LK_FORWARD) | lk(LK_U) | lk(LK_LU), {"W", "MA_WU"}},
     {"MENU_DOWN", N_("Down"), GMenu, nullptr, M, false, lk(LK_BACK) | lk(LK_D) | lk(LK_LD), {"S", "MA_WD"}},
     {"MENU_LEFT", N_("Left"), GMenu, nullptr, M, false, lk(LK_LEFT) | lk(LK_L) | lk(LK_LL), {"A", nullptr}},
@@ -176,6 +179,13 @@ Keymap default_keymap() {
         for (int k = 0; k < kSlots; ++k)
             if (kActions[a].def[k]) m.slot[a][k] = parse_source(kActions[a].def[k]);
     return m;
+}
+
+Source ask_source(const Keymap& m, int act, int slot) {
+    if (m.slot[act][slot].kind != Source::None) return m.slot[act][slot];
+    if (act != ActQteTap && m.slot[act][1 - slot].kind != Source::None) return m.slot[act][1 - slot];
+    if (act == ActQteTap && m.slot[act][1 - slot].kind != Source::None) return {};
+    return kActions[act].def[slot] ? parse_source(kActions[act].def[slot]) : Source{};
 }
 
 int find_conflict(const Keymap& m, int a, const Source& s) {

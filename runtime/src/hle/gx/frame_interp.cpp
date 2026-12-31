@@ -1127,6 +1127,30 @@ void restore_state() {
 
 }  // namespace
 
+namespace {
+// Where the preparation of a picture spent its time (the drawing itself is timed by the renderer).
+struct Phases {
+    Clock::time_point at;
+    double ms[5];
+    void start() { at = Clock::now(); std::fill_n(ms, 5, 0.0); }
+    void end(int k) {
+        const Clock::time_point t = Clock::now();
+        ms[k] += std::chrono::duration<double, std::milli>(t - at).count();
+        at = t;
+    }
+} s_phase;
+void phases_report() {
+    static const int least = [] { const char* e = std::getenv("NJ_SLOW_PREP"); return e ? std::atoi(e) : 9; }();
+    static uint64_t n = 0, last = 0;
+    ++n;
+    const double prep = s_phase.ms[0] + s_phase.ms[1] + s_phase.ms[2] + s_phase.ms[3];
+    if (prep < least || (least >= 9 && last && n < last + 15)) return;
+    last = n;
+    NJ_LOG << "[SLOWPREP] ms=" << prep << " restore=" << s_phase.ms[0] << " read=" << s_phase.ms[1] << " match=" << s_phase.ms[2] << " place=" << s_phase.ms[3]
+           << " draw=" << s_phase.ms[4] << " matrices=" << s_mtx.size() << " shapes=" << s_vtx.size() << " deg=" << s_cam_deg << std::endl;
+}
+}  // namespace
+
 bool interp_enabled() {
     const int f = nj::runtime::gfx::g_fps_target;
     return f == 0 || f > 30;
@@ -1214,6 +1238,7 @@ void interp_new_frame(std::vector<GxOp>& frame, FrameRenderer* r, double parse_s
             return;
         }
     }
+    s_phase.start();
     s_parse_beside = parse_s < 0.0;
     if (parse_s > 0.0 && parse_s < 0.2)
         s_parse_s = s_parse_s * 0.8 + parse_s * 0.2;
@@ -1229,6 +1254,7 @@ void interp_new_frame(std::vector<GxOp>& frame, FrameRenderer* r, double parse_s
     s_a.swap(s_b);
     s_b.swap(frame);
     recycle(frame);
+    s_phase.end(0);
     s_have_a = !s_a.empty();
     s_b_at = now;
     s_info_a.swap(s_info_b);
@@ -1236,6 +1262,7 @@ void interp_new_frame(std::vector<GxOp>& frame, FrameRenderer* r, double parse_s
     const bool on = interp_enabled();
     if (on)
         analyze(s_b, s_info_b, s_proj_b);   // les registres BP suivis ne doivent pas rater d'image
+    s_phase.end(1);
     bool shown = false;
     // Une image intermediaire au moins doit tenir, sinon on montre B tel quel, sans retard.
     static const int spike = [] { const char* e = NJ_ENV("NJ_FI_SPIKE"); return e ? std::atoi(e) : 0; }();   // tests: a slow moment every so many pictures
@@ -1245,6 +1272,7 @@ void interp_new_frame(std::vector<GxOp>& frame, FrameRenderer* r, double parse_s
     if (fits) s_retry_after = 6;
     if (on && r && s_have_a && (fits || retry())) {
         const Verdict v = build_slots();
+        s_phase.end(2);
         static const bool log = NJ_ENV("NJ_FI_LOG") != nullptr;
         if (log)
             NJ_LOG << "[FI] draws=" << v.draws << " matched=" << v.matched << " turned=" << v.turned << " filled=" << v.filled << (v.cam_sure ? " camera" : " ?") << " deg=" << s_cam_deg << (v.ok() ? "" : " REFUSED") << " mixed=" << s_mtx.size() << '+'
@@ -1256,7 +1284,9 @@ void interp_new_frame(std::vector<GxOp>& frame, FrameRenderer* r, double parse_s
             apply(0.5f);
             crosshair::picture_shown(0.5f);
             measured(s_prepare_s, std::chrono::duration<double>(Clock::now() - now).count());
+            s_phase.end(3);
             timed_render(r);
+            s_phase.end(4);
             s_pending_final = true;
             s_final_at = now + std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double>(s_period * 0.5));
             ++g_fi_renders;
@@ -1278,9 +1308,12 @@ void interp_new_frame(std::vector<GxOp>& frame, FrameRenderer* r, double parse_s
         s_proj.clear();
         s_light.clear();
         s_b_exact = true;
+        s_phase.end(3);
         if (r)
             timed_render(r);
+        s_phase.end(4);
     }
+    phases_report();
 }
 
 bool interp_tick(FrameRenderer* r) {

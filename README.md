@@ -13,14 +13,14 @@ Tested on an M1 MacBook Pro (8 GB) from a clean clone:
 - The game runs at its original 30 fps, with an optional 60 FPS mode (see [below](#60-fps-mode)).
 - Graphics: OpenGL 4.1 (default), native Metal, or Metal through [ANGLE](https://chromium.googlesource.com/angle/angle), chosen in **F10 > Display > Graphics API**. Native Metal is new and still being tested; it needs no extra download.
 - Keyboard and mouse: every action has its own key or mouse button (see [Controls](#controls)). Mouse aiming works for guns and the knife (USA retail disc).
-- Known issues: frame drops in crowded areas; on-screen prompts still show the GameCube buttons.
+- Known issues: occasional short stalls, mostly when entering an area for the first time or in crowded fights; on-screen prompts still show the GameCube buttons.
 
 Not tested yet: a full playthrough, the shop and the files screen with native Metal, Ashley's sections with the keyboard, and real gamepads with this version. The island (disc 2) was only reached by jumping to its rooms in a test build, not by playing up to it.
 
 <!-- NJ_PROGRESS -->
 ## Progress
 
-`███████████████░░░░░` **12 of 16 goals (75%)**
+`████████████████░░░░` **14 of 18 goals (78%)**
 
 This counts goals, not the effort each one takes.
 
@@ -37,6 +37,8 @@ This counts goals, not the effort each one takes.
 - [x] Choice between OpenGL and Metal through ANGLE
 - [x] Native Metal renderer, without OpenGL or ANGLE
 - [x] Optional 60 FPS mode with in-between pictures
+- [x] Crosshair with its own camera beside the shoulder
+- [x] HD texture packs made for Dolphin, installed from the F10 menu
 
 ### To do
 - [ ] Keyboard/mouse button icons
@@ -78,11 +80,15 @@ Default keys. Each action takes up to two keys, mouse buttons or wheel notches; 
 
 - **Original**: the camera stays behind Leon; the mouse only looks around, and the view comes back.
 - **Turn Leon**: he turns with the mouse.
-- **Side steps**: he walks sideways and looks where the camera looks.
+- **Side steps (test)**: he walks sideways and looks where the camera looks.
 
 **F10 > Aim > Crosshair** replaces the red laser with a crosshair and brings its own camera: always beside Leon's shoulder, turned with the mouse or the right stick, walking and aiming. The shot goes where the crosshair is, and Leon's hand moves it a little (**Crosshair sway**). Cutscenes, ladders, scopes and binoculars keep the game's camera. USA retail disc only; the game code has to be translated again with this version of `recomp`.
 
+Without the crosshair, **Laser color** and **Laser opacity** change the line and the dot of your own weapons.
+
 **F10 > Aim > Aim speed-up** (**Original** or **Fast**) is how long Leon takes to raise a gun or the knife: Fast cuts it to about half, and the first slash comes sooner. Rate of fire, damage and reloading stay the same. With either, the mouse moves the aim from the first moment and a Fire pressed while he raises the weapon goes off as soon as it is up.
+
+Two more options are still being tested and are off by default. With Side steps, **F10 > Keyboard and mouse > Animations > Remaster (test)** gives Leon other standing, walking and running animations, written for this project and mixed with a free library (see [Credits](#credits)); aiming keeps the original ones. **F10 > Graphics > Leon and characters > Improved (test)**, only in native Metal, draws rounder outlines and sharper clothes and skin, made from your own disc while you play.
 
 **F10 > Textures** (macOS) installs the *Resident Evil 4 HD Project* for GameCube, by Albert Marin and Cris Morales, converted by SpiderCop. **Download** opens its page in the browser; **Install** reads the .rar you choose, without changing it, and takes about two minutes and 10 GB. Nightjar contains no picture of the pack. The textures are loaded in the background, in native Metal and OpenGL.
 
@@ -90,7 +96,9 @@ Default keys. Each action takes up to two keys, mouse buttons or wheel notches; 
 
 ## 60 FPS mode
 
-**F10 > Display > Framerate**. The game's logic always runs at 30 per second, as on the GameCube. In 60 mode, Nightjar draws one extra picture between every two of the game's by moving the objects and the camera halfway. Motion looks smoother, but the game does not react faster, and showing the extra picture adds a small delay. When two pictures cannot be matched safely (a camera cut, a menu that changes), it shows the game's own picture instead.
+**F10 > Display > Framerate**. The game's logic always runs at 30 per second, as on the GameCube. In 60 mode, Nightjar draws one extra picture between every two of the game's by moving the objects and the camera halfway. Motion looks smoother, but the game does not react faster, and showing the extra picture adds a small delay. When two pictures cannot be matched safely (a camera cut, a menu that changes), it shows the game's own picture instead. Fast turns of the camera keep their extra pictures.
+
+On the test Mac, with native Metal and V-Sync, a play session of about six and a half minutes had 99.6% of its pictures on time. Other areas, settings or Macs can give other results.
 
 ## Requirements
 

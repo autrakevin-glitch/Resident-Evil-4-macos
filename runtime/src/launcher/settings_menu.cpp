@@ -139,6 +139,7 @@ int g_character = -1;
 // artefacts d'interface). Le joueur peut toujours choisir 60 dans le menu ; a remettre quand la couche
 // graphique native le tiendra (docs/SOIXANTE_IPS.md).
 int g_fps_target = 30;
+std::atomic<unsigned> g_pictures{0};
 bool g_show_fps = true;
 
 bool present_due(bool new_game_frame) {
@@ -2332,13 +2333,12 @@ void fps_overlay_frame(SDL_Window *window) {
             s_win = 0;
         }
     } else if (dt > 0 && dt < 1.0) {
-        // Pictures counted over half a second. The mean of 1/dt read too high when their spacing was uneven (10 then
-        // 23 ms gave 71 for 60 pictures per second).
+        // New pictures over half a second, not presentations: showing the same one twice counted as two, and 35 read as 60.
+        const unsigned drawn = g_pictures.load(std::memory_order_relaxed);
         s_win += dt;
-        ++s_img0;
         if (s_win >= 0.5) {
-            s_fps = (float)(s_img0 / s_win);
-            s_img0 = 0;
+            s_fps = (float)((drawn - s_img0) / s_win);
+            s_img0 = drawn;
             s_win = 0;
         }
     }

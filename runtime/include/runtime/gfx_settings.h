@@ -1,4 +1,5 @@
 #pragma once
+#include <atomic>
 #include <cstdint>
 // Resolution interne et menu des parametres video (F10), a la maniere des options de l'UHD.
 //
@@ -28,6 +29,7 @@ extern bool g_title_home;   // ecran d'accueil de Nightjar affiche (menu titre, 
 // Cadence d'affichage (i/s) : 30 = celle du jeu, plus = images intermediaires
 // (src/hle/gx/frame_interp.cpp), 0 = sans limite. La logique du jeu reste a 30.
 extern int g_fps_target;
+extern std::atomic<unsigned> g_pictures;   // pictures drawn, in-between ones included
 // Images neuves du jeu montrees (coeur natif, gx.cpp) : le compteur d'i/s les compte, pas les presentations a l'ecran
 // (la cadence fixe presente a chaque balayage, 60 fois par seconde, meme quand le jeu en produit 20 ; 15/11).
 extern unsigned g_game_images;

@@ -129,7 +129,29 @@ void update_period(double dt) {
     s_period = (v[2] + v[3] + v[4] + v[5] + v[6]) / 5.0;
 }
 
+// What an in-between picture costs is only known by drawing one. After a refusal the last figure stayed, for ever: one slow moment (another
+// program at work) and the game went on at 30 with two thirds of its time to spare. So one is tried again now and then, less and less often
+// if it still does not fit. NJ_FI_RETRY=0: as before.
+int s_refused = 0, s_retry_after = 6;
+bool s_retrying = false;
+bool retry() {
+    static const bool off = [] {
+        const char* e = NJ_ENV("NJ_FI_RETRY");
+        return e && e[0] == '0';
+    }();
+    if (off || !s_parse_beside || !(s_period < 1.0 / 28.5) || ++s_refused < s_retry_after) return false;
+    s_refused = 0;
+    s_retry_after = std::min(s_retry_after * 2, 90);
+    s_retrying = true;
+    static const bool log = NJ_ENV("NJ_FRAMELOG") != nullptr;
+    if (log) NJ_LOG << "[FI] in-between picture tried again: render=" << s_render_s * 1000 << " final=" << s_final_s * 1000 << " prepare=" << s_prepare_s * 1000 << " period=" << s_period * 1000 << std::endl;
+    return true;
+}
+// The mean of the last ones; the one tried again counts in full.
+void measured(double& mean, double d) { mean = s_retrying ? d : mean * 0.8 + d * 0.2; }
+
 void timed_render(FrameRenderer* r) {
+    nj::runtime::gfx::g_pictures.fetch_add(1, std::memory_order_relaxed);
     const auto t0 = Clock::now();
     r->draw_frame(s_b);
     const double d = std::chrono::duration<double>(Clock::now() - t0).count();
@@ -1050,10 +1072,12 @@ void render_final(FrameRenderer* r) {
     apply(1.0f);
     crosshair::picture_shown(1.0f);
     s_pending_final = false;
+    nj::runtime::gfx::g_pictures.fetch_add(1, std::memory_order_relaxed);
     const auto t0 = Clock::now();
     r->draw_frame(s_b);
     const double d = std::chrono::duration<double>(Clock::now() - t0).count();
-    s_final_s = s_final_s * 0.8 + d * 0.2;
+    measured(s_final_s, d);
+    s_retrying = false;
     static const char* budget = NJ_ENV("NJ_FI_BUDGET");
     if (budget && (*budget == '0' || *budget == '1')) s_render_s = s_render_s * 0.8 + d * 0.2;
 }
@@ -1086,7 +1110,12 @@ void interp_new_frame(std::vector<GxOp>& frame, FrameRenderer* r, double parse_s
         analyze(s_b, s_info_b, s_proj_b);   // les registres BP suivis ne doivent pas rater d'image
     bool shown = false;
     // Une image intermediaire au moins doit tenir, sinon on montre B tel quel, sans retard.
-    if (on && r && affordable(s_render_s) && s_have_a) {
+    static const int spike = [] { const char* e = NJ_ENV("NJ_FI_SPIKE"); return e ? std::atoi(e) : 0; }();   // tests: a slow moment every so many pictures
+    if (static int n = 0; spike && ++n % spike == 0) s_prepare_s = 0.06;
+    const bool fits = on && r && affordable(s_render_s);
+    if (fits && !s_retrying && s_refused) s_refused = 0;
+    if (fits) s_retry_after = 6;
+    if (on && r && s_have_a && (fits || retry())) {
         const Verdict v = build_slots();
         static const bool log = NJ_ENV("NJ_FI_LOG") != nullptr;
         if (log)
@@ -1098,7 +1127,7 @@ void interp_new_frame(std::vector<GxOp>& frame, FrameRenderer* r, double parse_s
             snapshot_state();   // B repartira de la fin de A
             apply(0.5f);
             crosshair::picture_shown(0.5f);
-            s_prepare_s = s_prepare_s * 0.8 + std::chrono::duration<double>(Clock::now() - now).count() * 0.2;
+            measured(s_prepare_s, std::chrono::duration<double>(Clock::now() - now).count());
             timed_render(r);
             s_pending_final = true;
             s_final_at = now + std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double>(s_period * 0.5));

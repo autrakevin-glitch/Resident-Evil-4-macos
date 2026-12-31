@@ -204,6 +204,7 @@ int16_t read_raw_sample(std::array<uint16_t, kPBWords>& pb) {
     if (!pb[W_RUNNING])
         return 0;
     uint32_t cur = ((uint32_t)pb[W_CUR_HI] << 16) | pb[W_CUR_LO];
+    const uint32_t from = cur;
     const uint32_t end = ((uint32_t)pb[W_END_HI] << 16) | pb[W_END_LO];
     const uint16_t format = pb[W_FORMAT];
     int16_t sample;
@@ -241,7 +242,10 @@ int16_t read_raw_sample(std::array<uint16_t, kPBWords>& pb) {
     // address by two nibbles, which can jump over an end address that sits on
     // a header, and the voice then played whatever followed in ARAM (a noisy
     // tail with near full-scale peaks where Dolphin is silent).
-    if (cur >= end) {
+    // Crossed now, not "somewhere past it": when a long piece of music starts again the game puts the end in the middle of its buffer
+    // and the loop address after it. A voice that was already past the end jumped to the same place at every sample: the music of the
+    // village stopped for good after 52 seconds.
+    if (cur >= end && (from <= end || !pb[W_LOOPING])) {
         if (pb[W_LOOPING]) {
             cur = ((uint32_t)pb[W_LOOP_HI] << 16) | pb[W_LOOP_LO];
             if (format == kFormatADPCM) {

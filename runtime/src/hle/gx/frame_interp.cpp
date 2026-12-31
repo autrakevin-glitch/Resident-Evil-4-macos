@@ -471,6 +471,64 @@ private:
     uint32_t m_count = 0;
 };
 
+uint64_t s_tries = 0;   // partners looked at for this picture (the journal)
+
+// Members of the groups that are still free. One that is taken is stepped over from then on: a field of grass has thousands of members, and
+// as soon as one of them left the screen every other draw went through all the taken ones again (80 ms for one picture).
+struct Free {
+    std::vector<uint32_t> next;
+    void reset(size_t n) {
+        next.resize(n + 1);
+        for (size_t i = 0; i <= n; ++i) next[i] = (uint32_t) i;
+    }
+    uint32_t from(uint32_t k) {   // the first free one at k or after it
+        while (next[k] != k) k = next[k] = next[next[k]];
+        return k;
+    }
+    void take(uint32_t k) { next[k] = k + 1; }
+};
+
+// Where the camera movement puts the members of the large groups, in cubes. A field of grass is thousands of draws of one mesh: when the game draws
+// them in another order, looking at them one by one for each of them took 90 ms for one picture.
+struct Places {
+    static constexpr float kCube = 250.0f;   // no partner is looked for further than this
+    struct Member { float at[3]; uint32_t k; uint64_t key; int32_t next; };
+    std::vector<Member> all;
+    std::vector<int32_t> heads;
+    static uint64_t key(uint32_t g, uint64_t mesh, int x, int y, int z) {
+        uint64_t h = mesh ^ (g * 0x9E3779B97F4A7C15ull);
+        for (int v : {x, y, z}) {
+            h = (h ^ (uint32_t) v) * 0xFF51AFD7ED558CCDull;
+            h ^= h >> 32;
+        }
+        return h;
+    }
+    static int cube(float v) { return (int) std::floor(std::clamp(v, -1.0e8f, 1.0e8f) / kCube); }
+    void reset(size_t n) {
+        size_t size = 64;
+        while (size < n * 2) size *= 2;
+        heads.assign(size, -1);
+        all.clear();
+        all.reserve(n);
+    }
+    void add(uint32_t g, uint64_t mesh, uint32_t k, const float* p) {
+        const uint64_t h = key(g, mesh, cube(p[0]), cube(p[1]), cube(p[2]));
+        int32_t& head = heads[h & (heads.size() - 1)];
+        all.push_back({{p[0], p[1], p[2]}, k, h, head});
+        head = (int32_t) all.size() - 1;
+    }
+    template <class Fn> void near(uint32_t g, uint64_t mesh, const float* p, float reach, Fn&& fn) const {
+        reach += 0.01f;
+        for (int x = cube(p[0] - reach); x <= cube(p[0] + reach); ++x)
+            for (int y = cube(p[1] - reach); y <= cube(p[1] + reach); ++y)
+                for (int z = cube(p[2] - reach); z <= cube(p[2] + reach); ++z) {
+                    const uint64_t h = key(g, mesh, x, y, z);
+                    for (int32_t i = heads[h & (heads.size() - 1)]; i >= 0; i = all[i].next)
+                        if (all[i].key == h) fn(all[i]);
+                }
+    }
+};
+
 // 3D draws of both pictures grouped by signature.
 struct Groups {
     std::vector<uint32_t> of_b;       // group of each draw of B (2D draws: unused)
@@ -698,8 +756,25 @@ std::vector<int> pair_instances(const Groups& G, float cam_out[12], bool& have_c
     const float still[3] = {0.0f, 0.0f, 0.0f}, moved[3] = {cam[3], cam[7], cam[11]};
     static const float same[12] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0};
     cam_sure = fill && uniq.size() >= 20 && best_score * 2 >= (uniq.size() + check - 1) / check && rot_close(cam, same, least) && dist3(moved, still) < kJump;
-    std::vector<uint8_t> used(s_info_a.size(), 0);
-    std::vector<uint32_t> first(G.start);   // members before this one are all used
+    static Free open;
+    open.reset(G.list.size());
+    constexpr uint32_t kLarge = 48;   // members; fewer are looked at one by one
+    static Places places;
+    places.reset(G.list.size());
+    for (uint32_t g = 0; g + 1 < (uint32_t) G.start.size(); ++g) {
+        if (G.in_a(g) <= kLarge || G.in_b[g] == 0)
+            continue;
+        for (uint32_t k = G.start[g]; k < G.start[g + 1]; ++k) {
+            const DrawInfo& da = s_info_a[G.list[k]];
+            const uint64_t mesh = s_a[da.idx].geom_hash;
+            if (!da.mtx || !mesh)
+                continue;
+            float p[3];
+            for (int r = 0; r < 3; ++r)
+                p[r] = cam[r * 4] * da.t[0] + cam[r * 4 + 1] * da.t[1] + cam[r * 4 + 2] * da.t[2] + cam[r * 4 + 3];
+            places.add(g, mesh, k, p);
+        }
+    }
     // Pass 0: instances exactly where the camera movement puts them. Pass 1: the rest (moving ones), nearest first.
     for (int pass = 0; pass < 2; ++pass)
         for (size_t j = 0; j < s_info_b.size(); ++j) {
@@ -714,31 +789,54 @@ std::vector<int> pair_instances(const Groups& G, float cam_out[12], bool& have_c
             const uint64_t hb = s_b[db.idx].geom_hash;
             if (!hb)
                 continue;
-            bool rigid = false;
-            for (uint32_t k = G.start[g]; k < first[g] && !rigid; ++k)   // a used one still says that the mesh is rigid
-                rigid = s_a[s_info_a[G.list[k]].idx].geom_hash == hb;
-            for (uint32_t k = first[g]; k < end; ++k) {
+            uint32_t best_k = 0, looked = 0;
+            const bool large = G.in_a(g) > kLarge && best_d <= Places::kCube;
+            bool by_place = false;
+            for (uint32_t k = open.from(G.start[g]); k < end; k = open.from(k + 1)) {
+                if (large && ++looked > 8) {   // not in the usual order
+                    by_place = true;
+                    break;
+                }
+                ++s_tries;
                 const uint32_t i = G.list[k];
                 if (!s_info_a[i].mtx || s_a[s_info_a[i].idx].geom_hash != hb)
-                    continue;
-                rigid = true;
-                if (used[i])
                     continue;
                 const float d = residual(cam, s_info_a[i].t, db.t);
                 if (d < best_d) {   // ties: the first in draw order
                     best = (int) i;
+                    best_k = k;
                     best_d = d;
                     if (d < 0.5f)
                         break;
                 }
             }
+            if (by_place) {   // the same choice: the first closer than 0.5, otherwise the nearest one, the first of equals
+                const float reach = pass == 0 ? tol(db.t) : 250.0f;
+                best = kNoMatch;
+                best_d = reach;
+                places.near(g, hb, db.t, reach, [&](const Places::Member& m) {
+                    ++s_tries;
+                    if (open.next[m.k] != m.k)
+                        return;
+                    const float d = dist3(m.at, db.t);
+                    if (!(d < reach))
+                        return;
+                    const bool on = d < 0.5f, had = best >= 0 && best_d < 0.5f;
+                    if (best < 0 || (on && (!had || m.k < best_k)) || (!on && !had && (d < best_d || (d == best_d && m.k < best_k)))) {
+                        best = (int) G.list[m.k];
+                        best_k = m.k;
+                        best_d = d;
+                    }
+                });
+            }
             if (best >= 0) {
-                used[best] = 1;
                 pair[j] = best;
-                while (first[g] < end && used[G.list[first[g]]])
-                    ++first[g];
-            } else if (pass == 1 && rigid) {
-                pair[j] = kNoMatch;   // no believable partner: drawn where B has it
+                open.take(best_k);
+            } else if (pass == 1) {
+                bool rigid = false;   // a used one says it too
+                for (uint32_t k = G.start[g]; k < end && !rigid; ++k)
+                    rigid = s_a[s_info_a[G.list[k]].idx].geom_hash == hb;
+                if (rigid) pair[j] = kNoMatch;   // no believable partner: drawn where B has it
             }
         }
     return pair;
@@ -869,7 +967,8 @@ Verdict build_slots() {
     for (int i : paired)
         if (i >= 0)
             used[i] = 1;   // reserved: the loop below must not give them to another draw
-    std::vector<uint32_t> first(G.start);   // members of A before this one are all used
+    static Free open;
+    open.reset(G.list.size());
     for (size_t j = 0; j < s_info_b.size(); ++j) {
         const DrawInfo& db = s_info_b[j];
         if (!db.persp && !(db.flat && flat_sure))
@@ -885,14 +984,13 @@ Verdict build_slots() {
         int best = paired[j] >= 0 ? paired[j] : -1;
         float best_d = 0.0f;
         unsigned looked = 0;
-        while (!db.flat && first[g] < end && used[G.list[first[g]]])
-            ++first[g];
-        for (uint32_t k = db.flat ? end : first[g]; k < end; ++k) {
+        for (uint32_t k = db.flat || paired[j] != kOldRule ? end : open.from(G.start[g]); k < end; k = open.from(k + 1)) {
             const uint32_t i = G.list[k];
-            if (paired[j] != kOldRule)
-                break;
-            if (used[i])
+            ++s_tries;
+            if (used[i]) {
+                open.take(k);
                 continue;
+            }
             const DrawInfo& da = s_info_a[i];
             float d = (db.mtx && da.mtx) ? dist3(da.t, db.t) : 0.0f;
             if (turn.on && d > 0.0f) {
@@ -1143,7 +1241,7 @@ struct Phases {
         return 0.0;
 #endif
     }
-    void start() { at = Clock::now(); std::fill_n(ms, 5, 0.0); cpu = ran(); }
+    void start() { s_tries = 0; at = Clock::now(); std::fill_n(ms, 5, 0.0); cpu = ran(); }
     void end(int k) {
         const Clock::time_point t = Clock::now();
         ms[k] += std::chrono::duration<double, std::milli>(t - at).count();
@@ -1158,7 +1256,7 @@ void phases_report() {
     if ((prep < least && prep + s_phase.ms[4] < least + 6) || (least >= 9 && last && n < last + 15)) return;
     last = n;
     NJ_LOG << "[SLOWPREP] ms=" << prep << " restore=" << s_phase.ms[0] << " read=" << s_phase.ms[1] << " match=" << s_phase.ms[2] << " place=" << s_phase.ms[3]
-           << " draw=" << s_phase.ms[4] << " ran=" << Phases::ran() - s_phase.cpu << " matrices=" << s_mtx.size() << " shapes=" << s_vtx.size() << " deg=" << s_cam_deg << std::endl;
+           << " draw=" << s_phase.ms[4] << " ran=" << Phases::ran() - s_phase.cpu << " matrices=" << s_mtx.size() << " shapes=" << s_vtx.size() << " tries=" << s_tries << " deg=" << s_cam_deg << std::endl;
 }
 }  // namespace
 

@@ -134,8 +134,8 @@ When finished, `~/Documents/re4_mac` should contain exactly these two folders:
 ```sh
 mkdir -p ~/re4-build/salida ~/re4-build/perfil
 cd ~/re4-build
-git clone https://github.com/autrakevin-glitch/nightjar-macos.git
-cd nightjar-macos
+git clone https://github.com/autrakevin-glitch/hey-stranger.git
+cd hey-stranger
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build -j 4
 ```
@@ -145,7 +145,7 @@ cmake --build build -j 4
 `njrecomp` needs the list of functions of the game. This reads it from your own copy of the disc, so that it matches the retail version:
 
 ```sh
-python3 ~/re4-build/nightjar-macos/tools/make_bounds.py ~/Documents/re4_mac/sys/main.dol ~/re4-build/functions_g4be08.csv
+python3 ~/re4-build/hey-stranger/tools/make_bounds.py ~/Documents/re4_mac/sys/main.dol ~/re4-build/functions_g4be08.csv
 ```
 
 Then create `~/re4-build/re4_usa.toml`:
@@ -155,7 +155,7 @@ cat <<TOML > ~/re4-build/re4_usa.toml
 project_name = "Nightjar"
 input_game_dir = "$HOME/Documents/re4_mac"
 output_dir = "$HOME/re4-build/salida"
-runtime_source_dir = "$HOME/re4-build/nightjar-macos/runtime"
+runtime_source_dir = "$HOME/re4-build/hey-stranger/runtime"
 symbols_csv = "$HOME/re4-build/functions_g4be08.csv"
 TOML
 ```
@@ -165,7 +165,7 @@ TOML
 ### Step 4: Recompile the Game Code
 
 ```sh
-cd ~/re4-build/nightjar-macos
+cd ~/re4-build/hey-stranger
 ./build/recomp/njrecomp ~/re4-build/re4_usa.toml
 ```
 

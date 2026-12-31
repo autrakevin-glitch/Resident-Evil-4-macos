@@ -6,4 +6,4 @@
 #define NJ_APP_NAME_CAPS "HEY, STRANGER"
 #define NJ_APP_SUBTITLE "A fan-made Mac port"
 #define NJ_APP_SLUG "hey-stranger"
-#define NJ_APP_URL "https://github.com/autrakevin-glitch/nightjar-macos"
+#define NJ_APP_URL "https://github.com/autrakevin-glitch/hey-stranger"

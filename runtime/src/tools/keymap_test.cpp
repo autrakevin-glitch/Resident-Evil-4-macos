@@ -9,6 +9,7 @@
 #include <memory>
 #include <string>
 
+#include "input/button_prompts.h"
 #include "input/keymap_state.h"
 
 using namespace nj::runtime::input;
@@ -59,6 +60,31 @@ bool same(const Keymap& a, const Keymap& b) {
     return true;
 }
 }  // namespace
+
+// The key shown for a button must be one that the game takes as that button: it is pressed here and the game's side is looked at.
+static void prompts_tell_the_truth(const Keymap& m) {
+    struct Ask { int button; uint64_t want; bool menu, scene, cut, bino; };
+    const Ask asks[] = {{PbA, lk(LK_A), true, true, true, false}, {PbB, lk(LK_B), true, true, true, true}, {PbX, lk(LK_X), true, true, false, false},
+                        {PbY, lk(LK_Y), true, true, false, false}, {PbL, lk(LK_LB), true, true, true, false}, {PbR, lk(LK_RB), true, true, true, false}};
+    for (const Ask& a : asks)
+        for (int sit = 0; sit < 4; ++sit) {
+            if (!(sit == 0 ? a.menu : sit == 1 ? a.scene : sit == 2 ? a.cut : a.bino)) continue;
+            Rig g(sit == 0 ? CtxMenu : sit == 2 ? CtxCutscene : CtxScene);
+            g.m = m;
+            g.s.qte = sit == 1 || sit == 2;
+            g.s.binoculars = sit == 3;
+            g.tick(60);
+            const PromptKeys k = prompt_keys(a.button, m, g.s);
+            CHECK(k.n == 1);
+            if (k.n != 1) continue;
+            CHECK(!(g.game & a.want));
+            if (k.src[0] >= 512 + 17) g.ks->notch(k.src[0]); else g.ks->press(k.src[0]);
+            bool got = false;
+            for (int i = 0; i < 12; ++i) { g.tick(); got = got || (g.game & a.want) == a.want; }
+            CHECK(got);
+            if (!got) std::printf("   button %d, moment %d\n", a.button, sit);
+        }
+}
 
 int main() {
     const std::string dir = (std::filesystem::temp_directory_path() / ("nj_keymap_" + std::to_string(std::rand()))).string();
@@ -258,6 +284,18 @@ int main() {
     CHECK(gc_buttons(lk(LK_FIRE)) == 0x0100 && gc_buttons(lk(LK_KAMAE)) == 0x0020 && gc_buttons(0) == 0);
 
     std::filesystem::remove_all(dir);
+    prompts_tell_the_truth(default_keymap());
+    {   // and with the player's own keys: it follows them
+        Keymap m = default_keymap();
+        m.slot[ActInteract][0] = parse_source("G"); m.slot[ActRun][0] = parse_source("MB_X1"); m.slot[ActKnife][0] = Source{};
+        m.slot[ActMenuAccept][0] = parse_source("SPACE"); m.slot[ActMenuMove][0] = parse_source("H");
+        prompts_tell_the_truth(m);
+        Situation s; s.ctx = CtxScene;
+        CHECK(prompt_keys(PbA, m, s).src[0] == source_index(parse_source("G")));
+        CHECK(prompt_keys(PbL, m, s).src[0] == source_index(parse_source("MB_MIDDLE")));   // the second key when the first is empty
+        m.slot[ActKnife][1] = Source{};
+        CHECK(prompt_keys(PbL, m, s).n == 0);   // nothing assigned: the button of the pad stays
+    }
     std::printf("%d checks, %d failed\n", g_all, g_bad);
     return g_bad ? 1 : 0;
 }

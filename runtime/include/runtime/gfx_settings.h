@@ -88,6 +88,8 @@ extern int g_early_drawdone;
 // Boutons affiches (HUD, invites des menus) : 0 GameCube, 1 Xbox, 2 PlayStation, 3 clavier,
 // 4 mobile. Images dans textures_hd/buttons/<style>/<cle>.png (tools/re4/hud_buttons.py).
 extern int g_button_style;
+// Keyboard keys instead of the buttons of the pad (input/button_prompts.h): 0 automatic (the last device used), 1 always, 2 never.
+extern int g_button_prompts;
 // Disposition de la manette : 0 GameCube (A->A... d'origine), 1 2 3 = Type I II III de RE4 UHD
 // (BIO4/input.ini, ###XINPUT_CONTROLLER_A/B/C). hle/pad.cpp reecrit Key_type_tbl en consequence.
 extern int g_controller_layout;

@@ -9,7 +9,9 @@
 #include <SDL.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
+#include <thread>
 #include <cstdio>
 #include <cstring>
 
@@ -447,6 +449,27 @@ bool re4_aiming() {
     Mem mem{g_guest->mmu};
     const uint32_t pl = mem.u32(kPPL);
     return heap_ptr(pl) && mem.u8(pl + 0xFD) == 6;
+}
+
+// NJ_PROMPTFORCE=1 (tests): whatever action the game offers, it shows another prompt each time (L+R, A+B, B, X, Y): they are rare in the game.
+void re4_test_prompts() {
+#ifdef NJ_DEVTOOLS
+    static std::thread th([] {
+        static const uint8_t kinds[] = {3, 4, 5, 6, 7};
+        int n = -1, quiet = 1000;
+        for (;;) {
+            std::this_thread::sleep_for(std::chrono::microseconds(150));
+            if (!g_guest) continue;
+            auto& m = g_guest->mmu;
+            if (!m.read8(kActBtn + 0x42) || !m.read8(kCckptActionNo)) { ++quiet; continue; }
+            if (quiet > 2000) n = (n + 1) % 5;
+            quiet = 0;
+            m.write8(kCckptActionNo, kinds[n]);
+        }
+    });
+    static const bool once = (th.detach(), true);
+    (void)once;
+#endif
 }
 
 void re4_case_set_cursor(int board, int i, int j) {

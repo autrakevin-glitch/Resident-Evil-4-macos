@@ -106,6 +106,7 @@ int re4_motion_index(uint32_t motion);
 // Ecritures dans le jeu pour deplacer une piece de la mallette au doigt (puzzle.h : pzlPlayer, pzlBoard, pzlPiece). board : 0 mallette, 1 zone verte.
 void re4_case_set_cursor(int board, int i, int j);              // grille et case du curseur (prendre une piece : puis X)
 void re4_case_set_hand(int board, float x, float y);            // centre de la piece en main et grille courante
+void re4_test_prompts();
 // Moteur de vibration demande par le jeu (Joy[0].vib_state, PADControlMotor) : 0 arret, 1 marche,
 // 2 arret franc. Le jeu module l'intensite en allumant / eteignant d'une image a l'autre (14/10).
 int re4_vib_state();

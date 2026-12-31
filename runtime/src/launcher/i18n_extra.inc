@@ -1,5 +1,15 @@
 // Texts of the keyboard and mouse page (keys_page.cpp, input/bindings.cpp): English, Spanish.
 static const Extra kExtra[] = {
+    {"Button prompts", "Botones en pantalla"},
+    {"What the game shows for each action: your own keys, or the buttons of the GameCube pad. Automatic: whatever you used last.", "Lo que muestra el juego en cada acción: tus teclas o los botones del mando de GameCube. Automático: lo último que usaste."},
+    {"SPACE", "ESPACIO"},
+    {"SHIFT", "MAYÚS"},
+    {"ENTER", "INTRO"},
+    {"CAPS", "BLOQ"},
+    {"DEL", "SUPR"},
+    {"HOME", "INICIO"},
+    {"END", "FIN"},
+    {"PAGE", "PÁG"},
     {"Installing", "Instalando"},
     {"You can go on playing meanwhile.", "Puedes seguir jugando mientras tanto."},
     {"Stop", "Detener"},

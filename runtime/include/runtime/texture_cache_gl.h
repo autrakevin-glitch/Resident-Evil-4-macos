@@ -101,8 +101,12 @@ private:
         uint32_t hd_gen;       // HdAsync::gen au dernier essai de remplacement
         uint64_t full = 0;     // empreinte de tous les octets au moment de la creation (verification)
         uint32_t bytes = 0;    // octets de GPU (tous les niveaux, RGBA8) : le cache est borne en octets (26/10)
+        int8_t prompt = -1;    // a button of the pad the game shows: kPrompts in the .cpp
     };
     void promote_hd(CachedTexture& e);
+    // Our picture of the keys for a texture that shows buttons, 0 when the game's own stays.
+    GLuint prompt_texture(GuestCpu& ctx, const gx::TexUnit& stage, int prompt);
+    std::unordered_map<std::string, GLuint> prompt_texs;
     using Cache = std::unordered_map<TexKey, CachedTexture, TexKeyHasher>;
     Cache cache;
     std::unordered_map<uint32_t, GLuint> efb_texs;   // adresse physique -> texture de la copie

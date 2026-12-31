@@ -95,6 +95,7 @@ int g_button_style = 4;
 int g_button_style = 0;
 #endif
 int g_controller_layout = 3;
+int g_button_prompts = 0;
 int g_touch_style = 2;   // boutons Or (Nightjar) par defaut (18/11, choix de l'utilisateur ; 1 = pierre, 0 = classique)
 int g_touch_opacity = 80;
 int g_touch_action = 0;
@@ -278,6 +279,7 @@ void save_config(SDL_Window *window) {
         {"hd_hud", g_hd_hud ? "true" : "false"},
         {"uhd_case_models", g_uhd_case_models ? "true" : "false"},
         {"button_style", std::to_string(g_button_style)},
+        {"button_prompts", std::to_string(g_button_prompts)},
         {"controller_layout", std::to_string(g_controller_layout)},
         {"touch_style", std::to_string(g_touch_style)},
         {"touch_opacity", std::to_string(g_touch_opacity)},
@@ -1367,10 +1369,14 @@ void menu_frame(SDL_Window *window) {
             rm::Category c;
             c.label = "Controls";
             c.glyph = rm::kGlyphPad;
+#ifndef NJ_MOBILE
+            static const char *const bp_names[] = {N_("Automatic"), N_("Keyboard and mouse"), N_("GameCube")};
+            static const int bp_values[] = {0, 1, 2};
+            choice(c, "Button prompts", g_button_prompts, bp_names, bp_values, 3, "What the game shows for each action: your own keys, or the buttons of the GameCube pad. Automatic: whatever you used last.");
+#else
             static const char *const bt_names[] = {N_("GameCube"), N_("Xbox"), N_("Keyboard / mouse"), N_("Mobile (touch)")};
             static const int bt_values[] = {0, 1, 3, 4};
             choice(c, "Button icons", g_button_style, bt_names, bt_values, 4, "Which buttons the game shows in its messages (\"Press A\"...).");
-#ifdef NJ_MOBILE
             static const char *const ts_names[] = {N_("Stone (RE4 HUD)"), N_("Gold (Nightjar)"), N_("Classic")};
             static const int ts_values[] = {1, 2, 0};
             choice(c, "Button look", g_touch_style, ts_names, ts_values, 3, "Look of the on-screen buttons.");

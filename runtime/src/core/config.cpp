@@ -200,6 +200,7 @@ void Config::load(const std::string &path) {
   if (auto v = gr["touch_size"].value<int64_t>()) g::g_touch_size = (int)std::clamp<int64_t>(*v, 70, 130);
   if (auto v = gr["haptics"].value<int64_t>()) g::g_haptics = (int)std::clamp<int64_t>(*v, 0, 2);
   if (auto v = gr["stick_aim"].value<int64_t>()) g::g_stick_aim = (int)std::clamp<int64_t>(*v, 0, 2);
+  if (auto v = gr["button_prompts"].value<int64_t>()) g::g_button_prompts = (int)std::clamp<int64_t>(*v, 0, 2);
   if (auto v = gr["button_style"].value<int64_t>()) g::g_button_style = *v == 2 ? 1 : (int)std::clamp<int64_t>(*v, 0, 4);   // PlayStation retire (13/10)
 
   auto in = t["input"];

@@ -6,6 +6,8 @@
 #include <mutex>
 #include "mouse_keyboard_source.h"
 
+#include "../../core/metal_native.h"
+#include "input/button_prompts.h"
 #include "input/keymap_state.h"
 #include "input/input_manager.h"
 #include "input/mouse_turn.h"
@@ -210,11 +212,58 @@ void KbmSource::poll(PadState pads[4]) {
     sit.ctx = r.ctx;
     if (r.any) nj::runtime::gfx::g_last_device = 0;   // comme LastUsedDevice de l'UHD
     pads[0].keys = r.keys;
+    prompts_publish(keymap(), sit, r.ctx, SDL_GetTicks());
     // The title and the movies read the pad itself, not the logical keys.
     if (sit.ctx == CtxMenu && (r.keys & lk(LK_OK))) pads[0].buttons |= 0x0100;
     if (sit.ctx == CtxCutscene && (r.keys & lk(LK_EV_CANCEL))) pads[0].buttons |= 0x1000;
 
+    // NJ_SKIPSCENES=<seconds> (tests): once Leon has been on the screen, whatever takes the game away from him is skipped or closed.
+    static const char* const skip = NJ_ENV("NJ_SKIPSCENES");
+    if (skip && SDL_GetTicks() < 1000u * (uint32_t)std::atoi(skip)) {
+        static bool played = false;
+        static unsigned n = 0;
+        if (sit.ctx == CtxScene) played = true;
+        else if (played && ++n % 40 < 8) {
+            const bool cut = sit.ctx == CtxCutscene, odd = n / 40 % 2;
+            pads[0].keys |= cut || odd ? lk(LK_EV_CANCEL) | lk(LK_ST) : lk(LK_B) | lk(LK_CANCEL);
+            pads[0].buttons |= cut || odd ? 0x1000 : 0x0200;
+        }
+    }
+
     float sx = r.x, sy = r.y, cx = r.cx, cy = r.cy;
+    if (NJ_ENV("NJ_PROMPTFORCE")) re4_test_prompts();
+    // NJ_PROMPTSHOT=1 (tests): a picture of the first times each prompt is on the screen (shots/p<prompt>-<n>.bmp).
+    if (NJ_ENV("NJ_PROMPTSHOT")) {
+        static int last = 0, taken[32] = {};
+        static uint32_t since = 0;
+        const Re4Context c = re4_context_read();
+        const int p = c.valid ? c.prompt & 31 : 0;
+        if (p != last) { last = p; since = SDL_GetTicks(); }
+        if (p && since && SDL_GetTicks() - since > 250 && taken[p] < 4) {
+            char name[64];
+            std::snprintf(name, sizeof name, "shots/p%d-%d.bmp", p, taken[p]++);
+            nj::runtime::metal_native::request_shot(name);
+            since = 0;
+        }
+    }
+    // NJ_SHAKETEST=1 (tests): each time somebody grabs Leon, another way of shaking him off, and how long it takes.
+    if (NJ_ENV("NJ_SHAKETEST")) {
+        static int way = -1, last = 0;
+        static unsigned n = 0;
+        static uint32_t t0 = 0;
+        static const char* const names[] = {"nothing", "A", "stick", "B"};
+        const Re4Context c = re4_context_read();
+        const int p = c.valid && (c.prompt == 9 || c.prompt == 0xA || c.prompt == 0xB || c.prompt == 0xD) ? c.prompt : 0;
+        if (p && !last) { way = (way + 1) % 4; t0 = SDL_GetTicks(); n = 0; }
+        if (!p && last) NJ_PRINTF("[Shake] prompt %d, %s: %u ms\n", last, names[way], SDL_GetTicks() - t0);
+        last = p;
+        if (p) {
+            const bool on = ++n / 5 % 2;
+            pads[0].keys = way == 1 && on ? lk(LK_A) | lk(LK_CK) | lk(LK_OK) : way == 3 && on ? lk(LK_B) | lk(LK_CANCEL) : 0;
+            sx = way == 2 ? (on ? 1.0f : -1.0f) : 0.0f;
+            sy = 0.0f;
+        }
+    }
     bool aim_by_mouse = false;
 
     // NJ_FAKEAIM=1 (essais) : la visee est tenue des que le jeu dessine une scene, sans dependre du focus de la fenetre.

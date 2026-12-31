@@ -12,6 +12,8 @@
 #include "runtime/njprof.h"
 #include "runtime/perf_journal.h"
 #include "runtime/hd_image.h"
+#include "input/button_prompts.h"
+#include "../launcher/i18n.h"
 #include "runtime/obf.h"
 using namespace nj::obf_litteraux;   // "texte"_g : chiffre dans le binaire
 #ifdef _WIN32
@@ -32,6 +34,7 @@ using namespace nj::obf_litteraux;   // "texte"_g : chiffre dans le binaire
 #endif
 
 #include <chrono>
+#include <cmath>
 #include <filesystem>
 #include <fstream>
 #include <string>
@@ -410,6 +413,8 @@ TexCache::Cache::iterator TexCache::drop(Cache::iterator it) {
 void TexCache::clear() {
     for (auto it = cache.begin(); it != cache.end();)
         it = drop(it);
+    for (const auto& p : prompt_texs) glDeleteTextures(1, &p.second);
+    prompt_texs.clear();
     cache_bytes = 0;
     tex_levels.clear();
     hd_textures.clear();
@@ -607,6 +612,101 @@ void TexCache::guest_texels_written(uint32_t addr, uint32_t len) {
 // plusieurs centaines de liaisons par image). Sans signalement (chemin emule) : calcul a chaque appel.
 uint64_t g_tex_frame = 1;   // rang de l'image en cours de rendu (draw_frame)
 
+// The textures of the game with buttons of the pad (USA disc): single buttons, and four labels of the menus with buttons painted in.
+struct PromptPart { int button; float x0, x1; };   // the columns that are cleared for the key
+struct PromptTex { const char* key; uint16_t w, h, fmt; int parts; PromptPart part[5]; };
+static const PromptTex kPrompts[] = {
+    {"32x32_8_be5cd841100632df", 32, 32, 8, 0, {{nj::runtime::input::PbA}}},
+    {"36x36_8_df248d7598671e22", 36, 36, 8, 0, {{nj::runtime::input::PbB}}},
+    {"24x32_8_cf0c467ddbcfad57", 24, 32, 8, 0, {{nj::runtime::input::PbX}}},
+    {"36x25_8_6f6496bc501abdab", 36, 25, 8, 0, {{nj::runtime::input::PbY}}},
+    {"59x51_8_664a4965d1c3eeb5", 59, 51, 8, 0, {{nj::runtime::input::PbL}}},
+    {"59x48_8_c392888640641119", 59, 48, 8, 0, {{nj::runtime::input::PbR}}},
+    {"47x23_8_ced9f7036679a568", 47, 23, 8, 0, {{nj::runtime::input::PbStart}}},
+    {"48x48_8_2f16e8f38003aac7", 48, 48, 8, 0, {{nj::runtime::input::PbStick}}},
+    {"32x32_8_fe925b450849c77a", 32, 32, 8, 0, {{nj::runtime::input::PbCStick}}},
+    {"187x30_8_8da30988ec90d127", 187, 30, 8, 1, {{nj::runtime::input::PbX, 0, 23}}},
+    {"157x21_14_1ce86c1653449f3a", 157, 21, 14, 2, {{nj::runtime::input::PbA, 0, 20}, {nj::runtime::input::PbB, 91, 113}}},
+    {"257x24_14_f4a893f4b4135c46", 257, 24, 14, 2, {{nj::runtime::input::PbA, 0, 20}, {nj::runtime::input::PbX, 88, 122}}},
+    {"450x24_14_520da5f9b3f4fd99", 450, 24, 14, 5, {{nj::runtime::input::PbA, 0, 20}, {nj::runtime::input::PbL, 101, 130}, {nj::runtime::input::PbR, 133, 159},
+                                                    {nj::runtime::input::PbStick, 204, 234}, {nj::runtime::input::PbX, 284, 315}}},
+};
+
+static bool prompt_shape(uint32_t w, uint32_t h, uint32_t fmt) {
+    for (const auto& p : kPrompts)
+        if (p.w == w && p.h == h && p.fmt == fmt) return true;
+    return false;
+}
+
+GLuint TexCache::prompt_texture(GuestCpu& ctx, const gx::TexUnit& stage, int which) {
+    namespace in = nj::runtime::input;
+    const PromptTex& t = kPrompts[which];
+    in::PromptKeys k[5];
+    const int n = std::max(1, t.parts);
+    std::string id = std::string(nj::runtime::i18n::code()) + (char)which;
+    bool any = false;
+    for (int i = 0; i < n; ++i) {
+        k[i] = in::prompt_now(t.part[i].button);
+        any = any || k[i].n;
+        const uint64_t v = k[i].packed();
+        id.append((const char*)&v, sizeof v).push_back((char)k[i].n);
+    }
+    // The stick is two pictures, the base and the head that moves over it: the keys take the place of both.
+    static uint64_t base_seen = ~0ull;
+    const int button = t.parts ? -1 : t.part[0].button;
+    if (button == in::PbStick) base_seen = g_st_frames;
+    const bool head = button == in::PbCStick && base_seen != ~0ull && g_st_frames - base_seen < 3 && in::prompt_now(in::PbStick).n;
+    if (!any && !head) return 0;
+    if (head) id = "head";
+    if (const auto it = prompt_texs.find(id); it != prompt_texs.end()) return it->second;
+    const int S = t.parts ? 4 : 6, W = t.w * S, H = t.h * S;
+    uint8_t* px = (uint8_t*)std::calloc((size_t)W * H, 4);
+    if (!px) return 0;
+    if (!t.parts) {
+        if (!head) in::draw_prompt(button, k[0], px, W, 0, 0, t.w, t.h, (float)S);
+    } else {   // the label of the game, read from its memory, with the buttons taken out
+        std::vector<gx::Texel> src;
+        gx::decode_tex(ctx.mmu, stage, gx::g_gxregs.tlut.mem, sizeof gx::g_gxregs.tlut.mem, src);
+        if (src.size() < (size_t)t.w * t.h) { std::free(px); return 0; }
+        auto cleared = [&](int x) {
+            for (int i = 0; i < n; ++i)
+                if (k[i].n && x >= (int)t.part[i].x0 && x < (int)t.part[i].x1) return true;
+            return false;
+        };
+        for (int y = 0; y < H; ++y)
+            for (int x = 0; x < W; ++x) {
+                const float fx = (x + 0.5f) / S - 0.5f, fy = (y + 0.5f) / S - 0.5f;
+                const int ix = (int)std::floor(fx), iy = (int)std::floor(fy);
+                float sum[4] = {}, wa = 0;
+                for (int j = 0; j < 4; ++j) {
+                    const int sx = std::clamp(ix + (j & 1), 0, t.w - 1), sy = std::clamp(iy + (j >> 1), 0, t.h - 1);
+                    if (cleared(sx)) continue;
+                    const float w = ((j & 1) ? fx - ix : 1 - (fx - ix)) * ((j >> 1) ? fy - iy : 1 - (fy - iy));
+                    const gx::Texel& q = src[(size_t)sy * t.w + sx];
+                    const float a = w * q.a;
+                    sum[0] += q.r * a; sum[1] += q.g * a; sum[2] += q.b * a; wa += a;
+                }
+                uint8_t* o = px + ((size_t)y * W + x) * 4;
+                for (int c = 0; c < 3; ++c) o[c] = wa > 0 ? (uint8_t)std::lround(sum[c] / wa) : 0;
+                o[3] = (uint8_t)std::lround(wa);
+            }
+        for (int i = 0; i < n; ++i)
+            if (k[i].n) in::draw_prompt(t.part[i].button, k[i], px, W, t.part[i].x0, 0, t.part[i].x1 - t.part[i].x0 - 1, t.h, (float)S);
+    }
+    GLint prev_unit = GL_TEXTURE0;
+    glGetIntegerv(GL_ACTIVE_TEXTURE, &prev_unit);
+    nj_unit(15);
+    const GLuint tex = nj_new_tex();
+    nj_tex2d(tex);
+    HdDecoded d;
+    d.w = W; d.h = H; d.px = px;
+    tex_levels[tex] = upload_hd(tex, d);
+    hd_textures.insert(tex);
+    glActiveTexture((GLenum)prev_unit);
+    prompt_texs[id] = tex;
+    return tex;
+}
+
 uint32_t TexCache::sample_hash(uint32_t addr, const uint8_t* p, uint32_t size) {
     const uint32_t step = size > 32 * 4096 ? size / 4096 : 32;
     if (size == 0)
@@ -755,6 +855,8 @@ GLuint TexCache::get_texture(GuestCpu& ctx, const gx::TexUnit& stage,
         it->second.last_use = use_tick;
         if (!it->second.hd_path.empty())
             promote_hd(it->second);
+        if (it->second.prompt >= 0)
+            if (const GLuint t = prompt_texture(ctx, stage, it->second.prompt)) return t;
         return it->second.tex;
     }
 
@@ -788,6 +890,20 @@ GLuint TexCache::get_texture(GuestCpu& ctx, const gx::TexUnit& stage,
     GLuint tex;
     tex = nj_new_tex();
     nj_tex2d(tex);
+    int prompt = -1;
+    if (prompt_shape(stage.width, stage.height, stage.format)) {   // few textures have these sizes
+        const uint32_t n = stage.format == 8 ? ((stage.width + 7) / 8) * ((stage.height + 7) / 8) * 32 : size;
+        if (const uint8_t* p = ctx.mmu.get_span(stage.data_addr, n)) {
+            uint32_t colors = 0;
+            if (stage.format == 8)
+                for (uint32_t i = 0; i < n; ++i) colors = std::max({colors, (uint32_t)(p[i] >> 4) + 1, (uint32_t)(p[i] & 15) + 1});
+            if (stage.tlut_addr + colors * 2 > sizeof(g_gxregs.tlut.mem)) colors = 0;
+            const std::string k = hd_key(p, n, stage.width, stage.height, stage.format, colors ? g_gxregs.tlut.mem + stage.tlut_addr : nullptr, colors * 2);
+            for (int i = 0; i < (int)std::size(kPrompts); ++i)
+                if (k == kPrompts[i].key) prompt = i;
+            if (NJ_ENV("NJ_PROMPTLOG")) NJ_PRINTF("[Prompts] %s -> %d\n", k.c_str(), prompt);
+        }
+    }
     std::string hd_wait;   // PNG HD demande, pas encore pret : texture provisoire
 
     // Version HD de cette texture : empreinte du niveau 0, plus la palette utilisee pour C4 / C8.
@@ -884,6 +1000,10 @@ GLuint TexCache::get_texture(GuestCpu& ctx, const gx::TexUnit& stage,
                     cache[key] = CachedTexture{tex, use_tick, {}, 0,
                                                tex_p ? full_hash64(tex_p, size, full_pal, full_pal_n) : 0, (uint32_t)d.bytes};
                     cache_bytes += (uint32_t)d.bytes;
+                    if (prompt >= 0) {
+                        cache[key].prompt = (int8_t)prompt;
+                        if (const GLuint t = prompt_texture(ctx, stage, prompt)) return t;
+                    }
                     return tex;
                 }
             }
@@ -916,6 +1036,10 @@ GLuint TexCache::get_texture(GuestCpu& ctx, const gx::TexUnit& stage,
     cache[key] = CachedTexture{tex, use_tick, std::move(hd_wait), 0,
                                tex_p ? full_hash64(tex_p, size, full_pal, full_pal_n) : 0, (uint32_t)std::min<uint64_t>(gpu_bytes, 0xFFFFFFFFull)};
     cache_bytes += (uint32_t)std::min<uint64_t>(gpu_bytes, 0xFFFFFFFFull);
+    if (prompt >= 0) {
+        cache[key].prompt = (int8_t)prompt;
+        if (const GLuint t = prompt_texture(ctx, stage, prompt)) return t;
+    }
     return tex;
 }
 

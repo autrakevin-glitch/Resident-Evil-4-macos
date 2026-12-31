@@ -19,6 +19,7 @@
 
 #include <algorithm>
 #include <array>
+#include <map>
 #include <cstdint>
 #include <cstring>
 #include <iostream>
@@ -344,6 +345,20 @@ void process_voice_ms(std::array<uint16_t, kPBWords>& pb, int at) {
     }
 }
 
+// NJ_MUSICLOG=1 (tests): the voices that loop, whenever their addresses change, and every 5 s where they are and how loud.
+void note_music(uint32_t at, const std::array<uint16_t, kPBWords>& pb) {
+    struct Seen { uint32_t loop = 0, end = 0; uint16_t looping = 0; uint64_t said = 0; };
+    static std::map<uint32_t, Seen> seen;
+    auto word = [&](int w) { return ((uint32_t)pb[w] << 16) | pb[w + 1]; };
+    Seen& s = seen[at];
+    const uint64_t now = nj::perf::g_ax_ticks.load();
+    if (!pb[W_LOOPING] && !pb[W_IS_STREAM]) return;
+    if (s.loop == word(W_LOOP_HI) && s.end == word(W_END_HI) && s.looping == pb[W_LOOPING] && now < s.said + 1000) return;
+    s = {word(W_LOOP_HI), word(W_END_HI), pb[W_LOOPING], now};
+    NJ_LOG << "[MUSIC] t=" << now / 200.0 << " voice 0x" << std::hex << at << " cur=" << word(W_CUR_HI) << " end=" << s.end << " loop=" << s.loop << std::dec
+           << " looping=" << s.looping << " stream=" << pb[W_IS_STREAM] << " ve=" << (int16_t)pb[W_VE_CUR] << " vol=" << pb[W_MIXER] << "/" << pb[W_MIXER + 2] << std::endl;
+}
+
 void process_pb_list(uint32_t pb_addr) {
     std::array<uint16_t, kPBWords> pb;
     for (int guard = 0; pb_addr && guard < 256; ++guard) {
@@ -395,6 +410,8 @@ void process_pb_list(uint32_t pb_addr) {
             NJ_LOG << std::dec << std::endl;
         }
 
+        static const bool music = NJ_ENV("NJ_MUSICLOG") != nullptr;
+        if (music && pb[W_RUNNING] && !(pb[W_FORMAT])) note_music(pb_addr, pb);
         // Parameter updates spread over the 5 ms: (word offset, value) pairs.
         const uint32_t upd_addr = ((uint32_t)pb[W_UPDATES_HI] << 16) | pb[W_UPDATES_LO];
         uint32_t upd_index = 0;

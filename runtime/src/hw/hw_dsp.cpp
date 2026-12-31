@@ -189,6 +189,13 @@ void audio_dma_tick(GuestCpu &cpu, uint64_t) {
       const char *p = NJ_ENV("NJ_AUDIO_DUMP");
       return p ? std::fopen(p, "wb") : nullptr;
     }();
+    if (dump) {   // apart from the queue, which nobody empties without a window
+      const uint32_t va = out_addr | 0x80000000u;
+      for (uint32_t at = va; at + 4 <= va + bytes; at += 4) {
+        const int16_t f[2] = {(int16_t)g_guest_mem->read16(at + 2), (int16_t)g_guest_mem->read16(at)};
+        std::fwrite(f, sizeof f, 1, dump);
+      }
+    }
     std::lock_guard<std::mutex> g(ring_lock);
     if (ring.size() < 64000) {
       const uint32_t va = out_addr | 0x80000000u;
@@ -197,10 +204,6 @@ void audio_dma_tick(GuestCpu &cpu, uint64_t) {
         const int16_t r = (int16_t)g_guest_mem->read16(at), l = (int16_t)g_guest_mem->read16(at + 2);
         ring.push_back(l);
         ring.push_back(r);
-        if (dump) {
-          const int16_t f[2] = {l, r};
-          std::fwrite(f, sizeof f, 1, dump);
-        }
       }
     }
   }

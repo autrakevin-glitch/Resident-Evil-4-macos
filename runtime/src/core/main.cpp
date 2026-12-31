@@ -1238,6 +1238,7 @@ void run_headless(rt::GuestCpu &ctx) {
     std::this_thread::sleep_for(std::chrono::milliseconds{16});
     rt::input::InputHub::get().update();
     gx_pump_fifo();
+    nj::dev::tour_tick();   // empty in the published program
     nudge_guest(ctx);
   }
 }

@@ -93,6 +93,12 @@ void start_read() {
     nj::perf::g_disc_us += (uint64_t)((std::chrono::steady_clock::now() - t_read) / std::chrono::microseconds(1));
     nj::perf::g_disc_bytes += n;
     nj::perf::note_file(disc.file_at(offset));
+    static const bool music = NJ_ENV("NJ_MUSICLOG") != nullptr;
+    if (music) {
+      const std::string name = disc.file_at(offset);
+      if (name.find("bgm") != std::string::npos)
+        NJ_LOG << "[MUSIC] t=" << nj::perf::g_ax_ticks.load() / 200.0 << " read " << name << " disc=0x" << std::hex << offset << " n=0x" << n << " to=0x" << dst << std::dec << std::endl;
+    }
   }
   ctrl |= 1;   // occupe jusqu'a la fin
   if (read_end) di_note('X', (uint32_t)offset, n);

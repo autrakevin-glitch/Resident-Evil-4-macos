@@ -396,7 +396,7 @@ void tour_tick() {
             T.shot_done = false;
             T.st = St::Measure;
             T.t_state = Clock::now();
-        } else if (since(T.t_state) > 45.0) {
+        } else if (static const char *most = NJ_ENV("NJ_TOUR_WAIT"); since(T.t_state) > (most ? std::atof(most) : 45.0)) {
             note("tour echec r%03x (salle non atteinte)", s.room);
             ++T.fail;
             ++T.idx;
@@ -416,6 +416,22 @@ void tour_tick() {
                 c->mmu.write_f32(g + 0x138, 0.f);
                 c->mmu.write_f32(g + 0x13C, 1.f);
                 c->mmu.write_f32(g + 0x140, 0.f);
+            }
+            // NJ_TOUR_SPIN=1: the camera looks all around during the stay, so that everything the room has is drawn.
+            static const bool spin = NJ_ENV("NJ_TOUR_SPIN") != nullptr;
+            static float eye[3];
+            const double t = since(T.t_state);
+            if (spin && t < 1.0) {
+                for (int k = 0; k < 3; ++k) eye[k] = c->mmu.read_f32(g + 0x118 + 4 * k);
+            } else if (spin && t < s.secs - 0.5) {
+                const double a = 6.2831853 * (t - 1.0) / (s.secs - 1.5);
+                c->mmu.write32(g + 0x60, c->mmu.read32(g + 0x60) | 0x10000000u);
+                for (int k = 0; k < 3; ++k) c->mmu.write_f32(g + 0x118 + 4 * k, eye[k]);
+                c->mmu.write_f32(g + 0x124, eye[0] + (float)(1000 * std::sin(a)));
+                c->mmu.write_f32(g + 0x128, eye[1] - 100.f);
+                c->mmu.write_f32(g + 0x12C, eye[2] + (float)(1000 * std::cos(a)));
+            } else if (spin) {
+                c->mmu.write32(g + 0x60, c->mmu.read32(g + 0x60) & ~0x10000000u);
             }
             if (!T.shot_done && since(T.t_state) >= 7.5) {   // pose de la camera juste avant la capture
                 char b[200];

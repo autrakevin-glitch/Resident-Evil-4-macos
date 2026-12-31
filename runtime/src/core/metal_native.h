@@ -45,6 +45,11 @@ void drop_texture(uint64_t id);
 
 // Stands in for the renderer until it exists: takes the game's pictures and draws nothing.
 std::unique_ptr<gx::FrameRenderer> make_renderer();
+// The shaders known before the game asks for them (renderer_metal.mm): made by several threads from prepare_start() on, then behind the
+// game from prepare_quietly() on.
+void prepare_start();
+void prepare_progress(unsigned &done, unsigned &total);
+void prepare_quietly();
 // The game's picture (EFB): cleared from outside, and read back once the GPU is done (RGBA, first line at the top).
 void efb_clear(const float rgba[4], float depth);
 bool efb_read(std::vector<uint8_t> &rgba, int &w, int &h);
@@ -56,6 +61,9 @@ inline bool metal4_active() { return false; }
 inline bool open(SDL_Window *) { return false; }
 inline void close() {}
 inline bool open_offscreen() { return false; }
+inline void prepare_start() {}
+inline void prepare_progress(unsigned &done, unsigned &total) { done = total = 0; }
+inline void prepare_quietly() {}
 inline void efb_clear(const float *, float) {}
 inline bool efb_read(std::vector<uint8_t> &, int &, int &) { return false; }
 inline const char *device_name() { return ""; }

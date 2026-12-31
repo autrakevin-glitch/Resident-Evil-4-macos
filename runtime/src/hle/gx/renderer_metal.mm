@@ -8,6 +8,7 @@
 #include "../../core/metal_native.h"
 #include "smooth_mesh.h"
 #include "tev_msl.h"
+#include "zstd.h"
 
 #include "../../launcher/host.h"
 #include "runtime/cpu_context.h"
@@ -33,7 +34,9 @@
 #include <memory>
 #include <mutex>
 #include <string>
+#include <thread>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 void gx_clear_rgba(unsigned char rgba[4]);
@@ -48,6 +51,11 @@ namespace {
 using Clock = std::chrono::steady_clock;
 constexpr MTLPixelFormat kColor = MTLPixelFormatRGBA8Unorm, kDepth = MTLPixelFormatDepth32Float;
 constexpr int kInFlight = 3;
+
+// The pipelines of a whole tour of the game, for the first day of a player (tools/make_effects_list.py; same format as metal_pipelines.bin).
+extern "C" const uint8_t nj_metal_effects[], nj_metal_effects_end[];
+__asm__(".section __TEXT,__const\n.globl _nj_metal_effects\n.p2align 4\n_nj_metal_effects:\n.incbin \"" NJ_METAL_EFFECTS "\"\n"
+        ".globl _nj_metal_effects_end\n_nj_metal_effects_end:\n.byte 0\n.text\n");
 
 // ---- layouts shared with tev_msl.cpp ---------------------------------------------------------------------------------
 struct Vertex {
@@ -279,7 +287,7 @@ public:
       kept_now_ = 0;
       begin_picture();
       part_[0] = std::chrono::duration<double, std::milli>(Clock::now() - t0).count();
-      if (!recipes_read_) read_recipes();
+      if (!recipes_read_) prepare(false);
       tidy_kept();
       waited_ms_ = 0;
       new_pipelines_ = 0;
@@ -1496,10 +1504,11 @@ fragment float4 f(constant U &u [[buffer(0)]]) { return u.color; })";
     return key;
   }
 
-  // ---- the pipelines of other days -------------------------------------------------------------------------------------
-  // The list of the pipelines the game asked for, kept in a file and made in the background at the next start. It holds the
-  // text of the shaders, not what Metal makes of them: macOS keeps that itself, and a list made by another version of
-  // the generator is only useless, never wrong. NJ_METALPRE=0: neither read nor written.
+  // ---- the pipelines known before they are needed --------------------------------------------------------------------------
+  // Two lists: the one of this player (metal_pipelines.bin: what the game asked for on other days) and the one that comes with the port.
+  // They hold the text of the shaders, not what Metal makes of them: macOS keeps that itself and makes it again after an update of the system,
+  // so a list is never wrong, only useless when it was made by another version of the generator. main.cpp shows the progress when there is
+  // much to make (metal_native::prepare_*). NJ_METALPRE=0: no list; =own: only the player's; =record: also written by replays; =all: replays use them too.
   struct Recipe {
     uint32_t magic, vs, fs, blend[8];   // vs = fs = 0: the program of an earlier recipe
     uint64_t program;
@@ -1509,31 +1518,42 @@ fragment float4 f(constant U &u [[buffer(0)]]) { return u.color; })";
 
   static std::string recipes_path() { return nj::launcher::host::data_dir() + "/metal_pipelines.bin"; }
 
-  void read_recipes() {
-    recipes_read_ = true;
-    const char *e = NJ_ENV("NJ_METALPRE");
-    keep_recipes_ = !(e && e[0] == '0') && !NJ_ENV("NJ_NOBUDGET");
-    if (!keep_recipes_) return;
-    std::ifstream f(recipes_path(), std::ios::binary);
-    Recipe h;
-    std::streamoff good = 0;
-    unsigned n = 0;
+  struct Job { const Program *p; Blend b; Pipeline *out; };
+  struct Work {   // shared with the compiling threads
+    std::vector<Job> jobs;
+    std::atomic<size_t> next{0}, done{0};
+    std::atomic<bool> fast{false};
+    Clock::time_point t0 = Clock::now();
+  };
+
+  static bool possible(const Recipe &h) {   // a damaged file must not reach Metal, which stops the program on values it does not know
+    for (int i : {1, 2, 4, 5})
+      if (h.blend[i] > MTLBlendFactorOneMinusBlendAlpha) return false;
+    return h.blend[0] < 16 && h.blend[3] <= MTLBlendOperationMax && h.blend[6] <= MTLBlendOperationMax && h.blend[7] <= MTLColorWriteMaskAll;
+  }
+
+  // Reads one list; returns how much of it was good.
+  size_t read_list(const uint8_t *data, size_t size, bool own, std::vector<Job> &jobs) {
     std::unordered_map<uint64_t, Program *> programs;
-    struct Job { const Program *p; Blend b; Pipeline *out; };
-    auto jobs = std::make_shared<std::vector<Job>>();
-    while (recipes_ < kMaxRecipes && f.read((char *)&h, sizeof h) && h.magic == kRecipe && h.vs < (1u << 20) && h.fs < (1u << 20)) {
+    size_t at = 0;
+    Recipe h;
+    while (at + sizeof h <= size && (!own || recipes_ < kMaxRecipes)) {
+      std::memcpy(&h, data + at, sizeof h);
+      if (h.magic != kRecipe || h.vs >= (1u << 20) || h.fs >= (1u << 20) || size - at - sizeof h < (size_t)h.vs + h.fs || !possible(h)) break;
+      const char *text = (const char *)data + at + sizeof h;
+      const std::string vs(text, h.vs), fs(text + h.vs, h.fs);
+      const std::hash<std::string> hash;
+      const uint64_t key = hash(vs) * 1099511628211ull ^ hash(fs);
+      if (own && (h.vs || h.fs) && key != h.program) break;   // the text is not the one that was written
+      at += sizeof h + h.vs + h.fs;
+      if (own) ++recipes_;
       Program *&p = programs[h.program];
       if (h.vs || h.fs) {
-        std::string vs(h.vs, 0), fs(h.fs, 0);
-        if (!f.read(vs.data(), h.vs) || !f.read(fs.data(), h.fs)) break;
-        const std::hash<std::string> hash;
-        const uint64_t key = hash(vs) * 1099511628211ull ^ hash(fs);
         Program *&known = by_source_[key];
-        if (!known) known = new Program{tev_vertex_msl(vs), tev_fragment_msl(fs), key, vs, fs, true};
+        if (!known) known = new Program{tev_vertex_msl(vs), tev_fragment_msl(fs), key, vs, fs};
+        known->saved |= own;
         p = known;
       }
-      good = f.tellg();
-      ++recipes_;
       if (!p || p->vs.empty() || p->fs.empty()) continue;
       Blend b;
       b.on = h.blend[0] & 1;
@@ -1550,29 +1570,93 @@ fragment float4 f(constant U &u [[buffer(0)]]) { return u.color; })";
       Pipeline *&out = pipelines_[pipeline_key(p, b)];
       if (out) continue;
       out = new Pipeline;
-      jobs->push_back({p, b, out});
-      ++n;
+      jobs.push_back({p, b, out});
     }
-    f.close();
-    std::error_code ec;   // a last recipe cut short by a crash would hide the ones written after it
-    if (const auto size = std::filesystem::file_size(recipes_path(), ec); !ec && (std::streamoff)size > good && recipes_ < kMaxRecipes)
-      std::filesystem::resize_file(recipes_path(), (std::uintmax_t)good, ec);
-    if (!n) return;
-    const auto t0 = Clock::now();
-    auto next = std::make_shared<std::atomic<size_t>>(0), left = std::make_shared<std::atomic<size_t>>(jobs->size());
-    for (int i = 0; i < 3; ++i)   // a few at a time: the game starts at the same moment
-      dispatch_async(prepare_, ^{
-        for (size_t k; (k = next->fetch_add(1)) < jobs->size();) {
-          const Job &job = (*jobs)[k];
-          @autoreleasepool {
-            if (!job.out->taken.exchange(true)) make(job.p, job.b, job.out);
-          }
-          if (left->fetch_sub(1) == 1) {
-            NJ_LOG << "[METAL-N] pipelines of other days: " << jobs->size() << " ready after "
-                   << (int)std::chrono::duration<double, std::milli>(Clock::now() - t0).count() << " ms" << std::endl;
-          }
-        }
-      });
+    return at;
+  }
+
+  void read_own_list(std::vector<Job> &jobs) {
+    std::vector<uint8_t> data;
+    {
+      std::ifstream f(recipes_path(), std::ios::binary);
+      if (f) data.assign(std::istreambuf_iterator<char>(f), {});
+    }
+    const size_t good = read_list(data.data(), data.size(), true, jobs);
+    if (good == data.size() || recipes_ >= kMaxRecipes) return;
+    NJ_LOG << "[METAL-N] list of pipelines damaged after " << recipes_ << ": the rest is dropped" << std::endl;
+    std::error_code ec;   // a recipe cut short by a crash would hide the ones written after it
+    std::filesystem::resize_file(recipes_path(), (std::uintmax_t)good, ec);
+  }
+
+public:
+  // Starts making everything that is known. `fast`: somebody is waiting for it (a screen shows the progress).
+  void prepare(bool fast) {
+    if (recipes_read_) return;
+    recipes_read_ = true;
+    const char *e = NJ_ENV("NJ_METALPRE");
+    const std::string mode = e ? e : "";
+    const bool replay = NJ_ENV("NJ_NOBUDGET") != nullptr;
+    keep_recipes_ = mode != "0" && (!replay || mode == "record" || mode == "all");
+    for (int i = 0; i < 4; ++i) clear_pipeline(i & 1, i & 2);
+    if (!keep_recipes_) return;
+    auto work = std::make_shared<Work>();
+    read_own_list(work->jobs);
+    const size_t own = work->jobs.size();
+    if (mode != "own" && mode != "record") {
+      const size_t packed = (size_t)(nj_metal_effects_end - nj_metal_effects);
+      const unsigned long long size = ZSTD_getFrameContentSize(nj_metal_effects, packed);
+      if (size && size < (64u << 20)) {
+        std::vector<uint8_t> data((size_t)size);
+        if (ZSTD_decompress(data.data(), data.size(), nj_metal_effects, packed) == size) read_list(data.data(), data.size(), false, work->jobs);
+      }
+    }
+    NJ_LOG << "[METAL-N] pipelines known: " << own << " of other days, " << work->jobs.size() - own << " that come with the port, read in "
+           << (int)std::chrono::duration<double, std::milli>(Clock::now() - work->t0).count() << " ms" << std::endl;
+    if (work->jobs.empty()) return;
+    // One of each program first: the others then find its shaders made, and no thread waits for another.
+    std::unordered_set<const Program *> met;
+    std::stable_partition(work->jobs.begin(), work->jobs.end(), [&](const Job &j) { return met.insert(j.p).second; });
+    work_ = work;
+    work->fast = fast;
+    sharing_ = true;
+    if (@available(macOS 13.3, *)) dev_.shouldMaximizeConcurrentCompilation = fast;
+    if (!fast) return prepare_quietly();
+    const int threads = env_int("NJ_PREPARE_THREADS", std::clamp((int)std::thread::hardware_concurrency() - 2, 2, 8));
+    for (int i = 0; i < threads; ++i)
+      dispatch_async(compile_, ^{ labour(work, true); });
+  }
+
+  // The game starts: what is left goes on behind it, a few at a time and after everything else.
+  void prepare_quietly() {
+    if (!work_) return;
+    work_->fast = false;
+    if (@available(macOS 13.3, *)) dev_.shouldMaximizeConcurrentCompilation = NO;
+    auto work = work_;
+    for (int i = 0; i < 3; ++i)
+      dispatch_async(prepare_, ^{ labour(work, false); });
+  }
+
+  void prepare_progress(unsigned &done, unsigned &total) const {
+    done = work_ ? (unsigned)work_->done.load() : 0;
+    total = work_ ? (unsigned)work_->jobs.size() : 0;
+  }
+
+private:
+  void labour(const std::shared_ptr<Work> &work, bool fast) {
+    while (!fast || work->fast) {
+      const size_t k = work->next.fetch_add(1);
+      if (k >= work->jobs.size()) return;
+      const Job &job = work->jobs[k];
+      @autoreleasepool {
+        if (!job.out->taken.exchange(true)) make(job.p, job.b, job.out);
+      }
+      if (work->done.fetch_add(1) + 1 < work->jobs.size()) continue;
+      NJ_LOG << "[METAL-N] pipelines of other days: " << work->jobs.size() << " ready after "
+             << (int)std::chrono::duration<double, std::milli>(Clock::now() - work->t0).count() << " ms" << std::endl;
+      sharing_ = false;
+      std::lock_guard<std::mutex> l(functions_m_);
+      functions_.clear();
+    }
   }
 
   void save_recipe(Program *p, const Blend &b) {
@@ -1596,7 +1680,25 @@ fragment float4 f(constant U &u [[buffer(0)]]) { return u.color; })";
     ++recipes_;
   }
 
+  // While the lists are made, pipelines with the same shaders share them: several differ only in the blending.
+  struct Function {
+    std::once_flag once;
+    id<MTLFunction> fn = nil;
+  };
   id<MTLFunction> function(const std::string &src, NSString *name) {
+    if (!sharing_) return compile(src, name);
+    std::shared_ptr<Function> f;
+    {
+      std::lock_guard<std::mutex> l(functions_m_);
+      auto &known = functions_[src];
+      if (!known) known = std::make_shared<Function>();
+      f = known;
+    }
+    std::call_once(f->once, [&] { f->fn = compile(src, name); });
+    return f->fn;
+  }
+
+  id<MTLFunction> compile(const std::string &src, NSString *name) {
     MTLCompileOptions *o = [MTLCompileOptions new];
     o.languageVersion = MTLLanguageVersion3_0;
     // Positions must be the same in every pass that draws a surface again. For the colours the safe mode costs 40 % of the GPU's time
@@ -1606,6 +1708,7 @@ fragment float4 f(constant U &u [[buffer(0)]]) { return u.color; })";
     if (@available(macOS 15.0, *)) o.mathMode = vertex ? MTLMathModeSafe : MTLMathModeRelaxed;
     NSError *err = nil;
     NSString *text = @(src.c_str());
+    if (!text) return nil;
     // Tests: names never seen before, so that macOS has nothing of them in its cache, as on the first day.
     if (static const char *cold = NJ_ENV("NJ_METAL_COLD"); cold) {
       NSString *other = [NSString stringWithFormat:@"%@_%s", name, cold];
@@ -1689,6 +1792,10 @@ fragment float4 f(constant U &u [[buffer(0)]]) { return u.color; })";
   uint32_t new_pipelines_ = 0, picture_ = 0, room_ = 0, loading_until_ = 1500;
   bool recipes_read_ = false, keep_recipes_ = false;
   size_t recipes_ = 0;
+  std::shared_ptr<Work> work_;
+  std::atomic<bool> sharing_{false};
+  std::mutex functions_m_;
+  std::unordered_map<std::string, std::shared_ptr<Function>> functions_;
   Shared *shared_ = new Shared;
   Stat stat_;
   Clock::time_point said_ = Clock::now();
@@ -1747,6 +1854,12 @@ std::unique_ptr<gx::FrameRenderer> make_renderer() {
   gx::renderer();
   return std::make_unique<gx::Handle>();
 }
+void prepare_start() {
+  gx::s_made = true;
+  gx::renderer().prepare(true);
+}
+void prepare_progress(unsigned &done, unsigned &total) { gx::renderer().prepare_progress(done, total); }
+void prepare_quietly() { gx::renderer().prepare_quietly(); }
 void efb_clear(const float rgba[4], float depth) {
   gx::s_made = true;
   gx::renderer().clear(rgba, depth);

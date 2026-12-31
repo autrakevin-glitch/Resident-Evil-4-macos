@@ -39,6 +39,7 @@
 #include <cstdlib>
 #include <iostream>
 #include <string>
+#include <thread>
 #include <vector>
 #include <atomic>
 
@@ -400,6 +401,26 @@ int main(int argc, char **argv) {
   }
   std::cout << "[GL] " << (native ? nj::runtime::metal_native::device_name() : (const char *)glGetString(GL_RENDERER))
             << std::endl;
+
+  // NJ_PREPARE=<ms> (native Metal, with NJ_METALPRE=all): only makes the known shaders, as the screen at launch, and says how long it took.
+  // After <ms> it stops waiting, as a player who skips the screen (0: waits for everything).
+  if (const char *e = std::getenv("NJ_PREPARE"); e && native) {
+    using Clock = std::chrono::steady_clock;
+    namespace mn = nj::runtime::metal_native;
+    const auto t0 = Clock::now();
+    const auto ms = [&] { return std::chrono::duration<double, std::milli>(Clock::now() - t0).count(); };
+    unsigned done = 0, total = 0;
+    mn::prepare_start();
+    const double started = ms();
+    for (bool quiet = false; mn::prepare_progress(done, total), done < total; std::this_thread::sleep_for(std::chrono::milliseconds(2)))
+      if (!quiet && std::atoi(e) > 0 && ms() > std::atoi(e)) {
+        quiet = true;
+        std::cout << "[prepare] skipped at " << done << " / " << total << std::endl;
+        mn::prepare_quietly();
+      }
+    std::cout << "[prepare] " << total << " in " << ms() << " ms, of which " << started << " to start" << std::endl;
+    std::_Exit(0);
+  }
 
   // NJ_IRES=<S> : EFB a S fois la resolution (comme le jeu), image reduite par moyenne a 640 x 480
   // avant ecriture, pour rester comparable a la reference Dolphin en 1x.

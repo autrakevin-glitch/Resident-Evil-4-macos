@@ -159,5 +159,7 @@ void menu_frame(SDL_Window *window);
 void title_home_frame(SDL_Window *window);
 // Ecran de preparation du premier lancement (P3, moteur seul) ; rien si aucune preparation.
 void prep_frame(SDL_Window *window);
+// One picture of the screen that waits for the shaders at launch (main.cpp).
+void shaders_frame(SDL_Window *window, unsigned done, unsigned total);
 
 }  // namespace nj::runtime::gfx

@@ -1232,6 +1232,43 @@ void run_windowed(HostLoop &L) {
   }
 }
 
+// Shaders known before the game asks for them (renderer_metal.mm). Usually macOS has them all and this ends before anything is shown;
+// the first time, or after an update of the system, a screen waits for them. False: the player closed the window.
+bool wait_for_shaders(HostLoop &L) {
+  if (!rt::metal_native::active()) return true;
+  using Clock = std::chrono::steady_clock;
+  const auto t0 = Clock::now();
+  const auto ms = [&] { return std::chrono::duration<double, std::milli>(Clock::now() - t0).count(); };
+  unsigned done = 0, total = 0, first = 0;
+  rt::metal_native::prepare_progress(first, total);
+  bool shown = false, skip = false;
+  while (!skip) {
+    rt::metal_native::prepare_progress(done, total);
+    if (done >= total) break;
+    // Only the events meant for this screen: the others (controllers plugged in, size of the window) are for the game.
+    SDL_PumpEvents();
+    SDL_Event e;
+    if (SDL_PeepEvents(&e, 1, SDL_GETEVENT, SDL_QUIT, SDL_QUIT) > 0) return false;
+    while (SDL_PeepEvents(&e, 1, SDL_GETEVENT, SDL_KEYDOWN, SDL_KEYDOWN) > 0)
+      skip |= shown && !e.key.repeat && e.key.keysym.sym == SDLK_SPACE;
+    while (SDL_PeepEvents(&e, 1, SDL_GETEVENT, SDL_MOUSEBUTTONDOWN, SDL_MOUSEBUTTONDOWN) > 0) skip |= shown;
+    while (SDL_PeepEvents(&e, 1, SDL_GETEVENT, SDL_CONTROLLERBUTTONDOWN, SDL_CONTROLLERBUTTONDOWN) > 0) skip |= shown;
+    if (!shown) {   // a flash of half a second would only disturb
+      const double t = ms();
+      shown = t > 300 && (done == first || t * (total - done) / (done - first) > 500);
+    }
+    if (shown && rt::metal_native::begin(0, 0, 0)) {
+      gfx::shaders_frame(L.hv.window, done, total);
+      rt::metal_native::present();
+    } else {
+      SDL_Delay(8);
+    }
+  }
+  rt::metal_native::prepare_quietly();
+  NJ_LOG << "[Shaders] " << done << " / " << total << " after " << (int)ms() << " ms" << (shown ? ", shown" : "") << (skip ? ", skipped" : "") << std::endl;
+  return true;
+}
+
 // Sans fenetre (mesures) : entrees et flux GX toutes les 16 ms.
 void run_headless(rt::GuestCpu &ctx) {
   while (ctx.alive) {
@@ -1246,6 +1283,7 @@ void run_headless(rt::GuestCpu &ctx) {
 }  // namespace
 
 extern "C" const volatile unsigned char nj_build_tag[16];
+extern void gx_bind_window(void *);
 
 int main(int argc, char **argv) {
 #if defined(__APPLE__) && !(defined(NJ_RELEASE) && !defined(NJ_DEVTOOLS))
@@ -1379,15 +1417,32 @@ int main(int argc, char **argv) {
   if (!headless && !rt::host_video_open(loop.hv))
     return 1;
 
+#ifdef NJ_DEVTOOLS
+  // NJ_OFFSCREEN=1 with NJ_HEADLESS=1: the game is drawn, but nowhere (list of the shaders of every room, tools/make_effects_list.py).
+  if (headless && NJ_ENV("NJ_OFFSCREEN") && rt::metal_native::open_offscreen()) {
+    static int nowhere;
+    gx_bind_window(&nowhere);
+  }
+#endif
+  if (!headless && rt::metal_native::active()) rt::metal_native::prepare_start();   // goes on behind the launcher
+
+  const auto leave = [] {   // the compiling threads are still at work: nothing is taken apart
+    nj::crash::quit_requested();
+    std::fflush(nullptr);
+    std::_Exit(0);
+  };
   if (use_launcher) {
     // Version a jour, accueil, disque verifie : sans les trois, le jeu ne demarre pas.
     std::string disc1, disc2;
-    if (headless || !loop.hv.window || !nj::launcher::run(loop.hv.window, game_dir, disc1, disc2))
+    if (headless || !loop.hv.window || !nj::launcher::run(loop.hv.window, game_dir, disc1, disc2)) {
+      if (rt::metal_native::active()) leave();
       return 0;
+    }
     cfg.game_dir = game_dir;
     cfg.disc_image = disc1;
     cfg.disc2_image = disc2;
   }
+  if (!headless && !wait_for_shaders(loop)) leave();
   // Essais : disques imposes (avant le premier DiscView::init, qui monte les deux).
   if (const char *d2 = NJ_ENV("NJ_DISC2"))
     cfg.disc2_image = d2;

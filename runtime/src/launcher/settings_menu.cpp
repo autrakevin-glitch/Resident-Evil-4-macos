@@ -2399,6 +2399,39 @@ void fps_overlay_frame(SDL_Window *window) {
     ImGui::SetCurrentContext(prev);
 }
 
+void shaders_frame(SDL_Window *window, unsigned done, unsigned total) {
+    if (!g_ctx) init_imgui(window);
+    ImGuiContext *prev = ImGui::GetCurrentContext();
+    ImGui::SetCurrentContext(g_ctx);
+    nj::ui_gpu::imgui_new_frame();
+    ImGui::NewFrame();
+    const ImVec2 screen = ImGui::GetIO().DisplaySize;
+    ImDrawList *dl = ImGui::GetBackgroundDrawList();
+    const float px = ImGui::GetFontSize(), wide = std::min(screen.x * 0.5f, px * 34.0f), left = (screen.x - wide) * 0.5f;
+    const ImU32 cream = IM_COL32(236, 232, 226, 255), dim = IM_COL32(161, 153, 145, 255), red = IM_COL32(179, 18, 28, 255);
+    dl->AddRectFilled(ImVec2(0, 0), screen, IM_COL32(8, 8, 10, 255));
+    const auto centered = [&](const char *text, float y, float size, ImU32 color) {
+        ImFont *font = ImGui::GetFont();
+        const float w = font->CalcTextSizeA(size, FLT_MAX, 0.0f, text).x, fit = std::min(1.0f, screen.x * 0.92f / std::max(w, 1.0f));
+        dl->AddText(font, size * fit, ImVec2((screen.x - w * fit) * 0.5f, y), color, text);
+    };
+    const float mid = screen.y * 0.5f, high = std::max(4.0f, px * 0.35f);
+    char label[160];
+    std::snprintf(label, sizeof label, "%s  %u / %u", TXT("Preparing shaders"), done, total);
+    centered("NIGHTJAR", mid - px * 5.2f, px * 2.2f, red);
+    centered(label, mid - px * 1.7f, px, cream);
+    dl->AddRectFilled(ImVec2(left, mid), ImVec2(left + wide, mid + high), IM_COL32(40, 36, 36, 255), high * 0.5f);
+    const float f = total ? (float)done / (float)total : 0.0f;
+    if (f > 0.0f) dl->AddRectFilled(ImVec2(left, mid), ImVec2(left + std::max(high, wide * f), mid + high), red, high * 0.5f);
+    centered(TXT("So that new areas do not stutter. It takes this long only the first time, or after a system update."), mid + px * 1.5f, px * 0.8f, dim);
+    centered(TXT("Space or click: skip (the rest is prepared while you play)"), screen.y - px * 2.6f, px * 0.8f, dim);
+    ImGui::Render();
+    int dw = 0, dh = 0;
+    SDL_GL_GetDrawableSize(window, &dw, &dh);
+    nj::ui_gpu::imgui_render(ImGui::GetDrawData(), dw, dh);
+    ImGui::SetCurrentContext(prev);
+}
+
 void prep_frame(SDL_Window *window) {
     const auto &pr = nj::runtime::g_p3_progress;
     const int phase = pr.phase.load();

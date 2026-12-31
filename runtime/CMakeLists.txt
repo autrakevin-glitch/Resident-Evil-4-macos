@@ -322,5 +322,8 @@ if(APPLE AND NOT NJ_MOBILE)
     target_sources(njruntime PRIVATE ${_metal_native})
     list(FILTER _metal_native INCLUDE REGEX "[.]mm$")
     set_source_files_properties(${_metal_native} PROPERTIES COMPILE_FLAGS "-fobjc-arc")
+    set(_effects ${CMAKE_CURRENT_SOURCE_DIR}/src/hle/gx/metal_effects.zst)   # tools/make_effects_list.py
+    set_source_files_properties(${CMAKE_CURRENT_SOURCE_DIR}/src/hle/gx/renderer_metal.mm PROPERTIES
+        OBJECT_DEPENDS ${_effects} COMPILE_DEFINITIONS "NJ_METAL_EFFECTS=\"${_effects}\"")
     target_link_libraries(njruntime PUBLIC "-framework Metal" "-framework QuartzCore" "-framework Foundation" "-framework AppKit" "-framework UniformTypeIdentifiers")
 endif()

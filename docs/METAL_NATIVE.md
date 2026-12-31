@@ -65,9 +65,30 @@ changed are written again.
 
 1. Compile on other threads. The host loop waits for a pipeline up to 8 ms per picture, without that limit while a room loads
    (as OpenGL does) or when four or more are missing at once; what is still not ready is skipped.
-2. Remember every pipeline met in `metal_pipelines.bin`, next to `metal_programs.bin` (ANGLE's list), and make them at launch.
-3. The compiled result is kept by macOS: about 70 ms for a pipeline never seen, below 1 ms later. An `MTLBinaryArchive` would
-   only repeat that, so there is none.
+2. Remember every pipeline met in `metal_pipelines.bin`, next to `metal_programs.bin` (ANGLE's list).
+3. A second list comes with the port, inside the program: `metal_effects.zst`, 1,209 pipelines of 582 programs in 15 KB, made by
+   `tools/make_effects_list.py` from recordings, from games played and from a visit of 112 of the 127 rooms without a window. It only holds
+   the text that `tev_shader_gen.cpp` writes and how to blend. After a change of the generator it must be made again: until then it is
+   useless, not wrong.
+4. Both are made at launch, from the opening of the window on, by several threads. If more than about half a second is left when the launcher
+   ends, a screen shows the progress (`wait_for_shaders` in main.cpp); Space, a click or a button of the pad skips it, and the rest is made
+   behind the game by three threads of low priority.
+5. The compiled result is kept by macOS, which makes it again after an update of the system. An `MTLBinaryArchive` would only repeat
+   that, so there is none. A damaged list is cut where the damage begins (each text is checked against its hash).
+
+| M1, 8 GB | nothing compiled | later launches |
+|---|---|---|
+| the two lists, ready after | 12.5 s | 0.04 s |
+
+| slowest picture on entering a room, nothing compiled, without a window | without the list | with it |
+|---|---|---|
+| r101 | 329 ms | under 20 ms |
+| r205 | 1,091 ms | under 20 ms |
+| r303 | 798 ms | under 20 ms |
+| r308 | 532 ms | under 20 ms |
+
+These four rooms are in the list. What a real game asks for beyond it is made when it appears, as before: of the 288 pipelines of one
+player, a list made without that player had 266. Reading a room from the disc is not covered.
 
 Measured from the start to the first scene: 28,502 draws skipped with nothing on disk before the rule of the four, 234 with
 it, none once the list exists. `NJ_METAL_COLD=<word never used>` gives the first day again; `NJ_METALPRE=0` ignores the list.

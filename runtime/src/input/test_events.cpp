@@ -2,6 +2,7 @@
 // without touching the machine's keyboard. "s:WHAT[,s:WHAT...]", seconds after the first scene (or after the start with
 // NJ_TEST_EVENTS_START=1). WHAT, with the names of input.ini: E = short press, +E = hold, -E = let go, MA_WU / MA_WD = one notch,
 // *name = picture of the window with the menu (OpenGL), saved as name.bmp, @x;y = pointer to that fraction of the window, ~dx;dy = mouse movement,
+// J_A, J_B, J_L1, J_R1, J_UP, J_DOWN, J_LEFT, J_RIGHT = short press on a pad that does not exist,
 // !30 = records 30 pictures of the game (.dff, for FifoReplay).
 #include <SDL.h>
 
@@ -32,6 +33,14 @@ static int SDLCALL only_ours(void*, SDL_Event* e) {
                        (e->type == SDL_WINDOWEVENT && e->window.event == SDL_WINDOWEVENT_FOCUS_LOST));
 }
 
+static int pad_button(const std::string& w) {
+    static const std::pair<const char*, int> names[] = {{"J_A", SDL_CONTROLLER_BUTTON_A}, {"J_B", SDL_CONTROLLER_BUTTON_B}, {"J_L1", SDL_CONTROLLER_BUTTON_LEFTSHOULDER},
+        {"J_R1", SDL_CONTROLLER_BUTTON_RIGHTSHOULDER}, {"J_UP", SDL_CONTROLLER_BUTTON_DPAD_UP}, {"J_DOWN", SDL_CONTROLLER_BUTTON_DPAD_DOWN},
+        {"J_LEFT", SDL_CONTROLLER_BUTTON_DPAD_LEFT}, {"J_RIGHT", SDL_CONTROLLER_BUTTON_DPAD_RIGHT}};
+    for (const auto& [n, b] : names) if (w == n) return b;
+    return -1;
+}
+
 void test_events_tick(SDL_Window* win) {
     struct Step { double at; std::string what; };
     static std::vector<Step> steps;
@@ -48,7 +57,7 @@ void test_events_tick(SDL_Window* win) {
             const double at = std::atof(item.substr(0, c).c_str());
             const std::string what = item.substr(c + 1);
             const Source s = parse_source(what);
-            if (s.kind == Source::Key || s.kind == Source::MouseButton) {
+            if (s.kind == Source::Key || s.kind == Source::MouseButton || pad_button(what) >= 0) {
                 steps.push_back({at, "+" + what});
                 steps.push_back({at + 0.08, "-" + what});
             } else {
@@ -91,6 +100,14 @@ void test_events_tick(SDL_Window* win) {
             continue;
         }
         const bool down = w[0] == '+', up = w[0] == '-';
+        if (const int button = pad_button(down || up ? w.substr(1) : w); button >= 0) {
+            static SDL_Joystick* pad = [] {
+                SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1");
+                return SDL_JoystickOpen(SDL_JoystickAttachVirtual(SDL_JOYSTICK_TYPE_GAMECONTROLLER, SDL_CONTROLLER_AXIS_MAX, SDL_CONTROLLER_BUTTON_MAX, 0));
+            }();
+            if (pad) SDL_JoystickSetVirtualButton(pad, button, down ? SDL_PRESSED : SDL_RELEASED);
+            continue;
+        }
         const Source s = parse_source(down || up ? w.substr(1) : w);
         if (s.kind == Source::WheelUp || s.kind == Source::WheelDown) {
             e.type = SDL_MOUSEWHEEL;

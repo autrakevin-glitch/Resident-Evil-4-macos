@@ -836,6 +836,10 @@ bool run(SDL_Window *window, std::string &game_dir, std::string &disc_image, std
         ImGui::End();
         ImGui::Render();
         if (metal) {
+#ifdef NJ_DEVTOOLS
+            static const char *picture = std::getenv("NJ_START_SHOT");   // tests: a picture of this screen after 2 s
+            if (picture && t > 2.0f) nj::runtime::metal_native::request_shot(std::exchange(picture, nullptr));
+#endif
             nj::runtime::metal_native::begin(0.043f, 0.043f, 0.051f);
             nj::runtime::metal_native::imgui(ImGui::GetDrawData());
             nj::runtime::metal_native::present();

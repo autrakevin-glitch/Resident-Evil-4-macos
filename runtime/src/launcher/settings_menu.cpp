@@ -504,8 +504,16 @@ void set_config_path(const char *path) {
 
 void menu_toggle() { set_open(!g_menu_open); }
 
+// The game does not read the devices while the menu is open: the menu looks itself at which one is used, for its footer.
+static bool s_menu_keys = true;
+static void menu_device(const SDL_Event &e) {
+    if (e.type == SDL_KEYDOWN || e.type == SDL_MOUSEBUTTONDOWN || e.type == SDL_MOUSEWHEEL) s_menu_keys = true;
+    else if (e.type == SDL_CONTROLLERBUTTONDOWN || (e.type == SDL_CONTROLLERAXISMOTION && std::abs((int)e.caxis.value) > 16000)) s_menu_keys = false;
+}
+
 void menu_event(const void *ev) {
     const SDL_Event &e = *static_cast<const SDL_Event *>(ev);
+    menu_device(e);
     if (g_menu_open && crosshair_notice::event(e)) return;
     if (g_menu_open && keys_page::event(e)) return;   // a key is being chosen: it is not for the menu
     if (e.type == SDL_KEYDOWN && !e.key.repeat && (e.key.keysym.scancode == SDL_SCANCODE_F10 || e.key.keysym.sym == SDLK_F10)) {
@@ -1304,6 +1312,8 @@ void menu_frame(SDL_Window *window) {
                 choice(c, "Display mode", m_fs, dm_names, nullptr, 2, "Window or full screen.");
                 c.options.back().on_change = re4_apply_fullscreen;
                 g_re4_modes = window_modes(window);
+                if (ww > 0 && std::none_of(g_re4_modes.begin(), g_re4_modes.end(), [&](const Mode &m) { return m.w == ww && m.h == wh; }))   // a window of any other size
+                    g_re4_modes.insert(std::find_if(g_re4_modes.begin(), g_re4_modes.end(), [&](const Mode &m) { return m.w > ww || (m.w == ww && m.h > wh); }), Mode{ww, wh});
                 int cur = 0;
                 for (size_t i = 0; i < g_re4_modes.size(); ++i) {
                     char b[40];
@@ -1854,7 +1864,7 @@ void menu_frame(SDL_Window *window) {
         bool quit = false;
         const float dp = std::max(1.0f, io.DisplaySize.y / 450.0f);
         if (crosshair_notice::busy()) ImGui::GetIO().ClearInputKeys();
-        const bool keys = nj::runtime::input::prompts_are_keys();
+        const bool keys = g_button_prompts == 1 || (g_button_prompts == 0 && s_menu_keys);
         g_skin.keys = keys;
         const auto on_style = [](const std::vector<rm::Category> &in, int &page, int &row) {   // the look has just changed: stay on "Menu style"
             for (size_t i = 0; i < in.size(); ++i)

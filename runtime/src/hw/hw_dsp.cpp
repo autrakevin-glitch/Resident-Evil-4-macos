@@ -16,14 +16,18 @@
 #include "runtime/log.h"
 #include <cstdio>
 #include <cstring>
+#include <cstdlib>
 #include <deque>
+#include <functional>
 #include <iostream>
 #include <mutex>
+#include <thread>
 #include <vector>
 
 #include "runtime/config.h"
 #include "runtime/cpu_context.h"
 #include "runtime/env.h"
+#include "runtime/game_version.h"
 #include "runtime/hw/hw.h"
 #include "runtime/perf_journal.h"
 #include "runtime/timers.h"
@@ -90,6 +94,93 @@ void reply_later(uint32_t mail, bool irq) {
   });
 }
 
+// The game's sound library gives each 5 ms of sound a budget of DSP cycles (bus / 400) and takes from it how late the DSP was. Past the budget
+// it drops the voices, all of them, music included. Effects are started again by the next shot or step; a streamed track never is: the music of a
+// fight went silent for good after one hitch of ~33 ms at the wrong moment. Our mixer has no such limit and is never late, only the clock says so:
+// the budget is lifted. It is found by the code that computes it (value x 0x51EC851F >> 39), so every edition of the game is covered.
+uint32_t budget_at = 0;      // 0: not found; the cycles counted for the last 5 ms are in the next word
+uint32_t budget_console = 0;
+uint32_t late_sounds = 0;
+
+void lift_dsp_budget() {
+  static bool done = false;
+  static uint32_t code = 0x80003100u;
+  if (!g_guest_mem || !g_guest) return;
+  MMU &m = *g_guest_mem;
+  if (!done) {
+    done = true;
+    for (; code < 0x80300000u && !budget_at; code += 4) {
+      if (m.read32(code) != 0x3C6051ECu) continue;                       // lis r3, 0x51EC
+      bool shifted = false;
+      for (uint32_t k = 1; k < 20 && !budget_at; ++k) {
+        const uint32_t op = m.read32(code + k * 4);
+        if (op == 0x5400C9FEu) shifted = true;                           // srwi r0, r0, 7
+        else if (shifted && (op >> 16) == 0x900Du) {                     // stw r0, d(r13)
+          const uint32_t at = g_guest->gpr[13] + (uint32_t)(int32_t)(int16_t)op;
+          if (m.read32(at) == m.read32(0x800000F8u) / 400) budget_at = at;
+        }
+      }
+    }
+    if (!budget_at) {
+      NJ_LOG << "[Sound] the voice budget was not found: voices may be dropped after a hitch" << std::endl;
+      return;
+    }
+    budget_console = m.read32(budget_at);
+    NJ_LOG << "[Sound] voice budget of the console: " << budget_console << " cycles, lifted" << std::endl;
+  }
+  if (!budget_at) return;
+  const uint32_t used = m.read32(budget_at + 4);
+  if (used > budget_console && ++late_sounds <= 200)
+    NJ_LOG << "[Sound] " << used << " of " << budget_console << " cycles after a hitch (" << late_sounds << "): the voices are kept" << std::endl;
+  static const bool console = NJ_ENV("NJ_AXBUDGET") != nullptr;          // tests: as the console
+  m.write32(budget_at, console ? budget_console : 0xFFFFFFFFu);
+}
+
+// One line when a streamed track starts and ends, and how it ended (edition whose addresses are known).
+void note_streams() {
+  if (game_version() != GameVersion::Usa || !g_guest_mem) return;
+  struct Track { uint16_t flags = 0; uint8_t state = 0; uint32_t from = 0, req = 0; uint16_t vol = 0; int16_t aim = 0; };
+  static Track seen[4];
+  static uint64_t tick = 0;
+  ++tick;
+  MMU &m = *g_guest_mem;
+  for (int i = 0; i < 4; ++i) {
+    const uint32_t w = 0x8025FA84u + (uint32_t)i * 0x14Cu;
+    Track n;
+    n.flags = m.read16(w);
+    n.state = m.read8(w + 9);
+    n.req = m.read32(w + 0x20);
+    n.vol = m.read16(w + 0x46);
+    n.aim = (int16_t)m.read16(w + 0x4E);
+    n.from = m.read32(w + 0x54);
+    Track &o = seen[i];
+    const bool plays = n.flags & 0x10, played = o.flags & 0x10, lost = (n.flags & 0x7000) && !(o.flags & 0x7000);
+    if ((plays != played || lost) && (plays || played || lost)) {
+      const char *how = lost ? "VOICE LOST" : plays ? "plays" : (o.flags & 0x100) && o.aim == 0 ? "ends, faded out by the game" : o.req & 8 ? "ends, stopped by the game" : "ends";
+      NJ_LOG << "[Music] " << (double)tick / 200 << " s, track " << i << " (disc 0x" << std::hex << (plays ? n.from : o.from) << ") " << how << ", flags " << o.flags << " -> " << n.flags
+             << std::dec << ", state " << (int)o.state << " -> " << (int)n.state << ", volume " << (o.vol >> 8) << " -> " << (n.vol >> 8) << std::endl;
+    }
+    o = n;
+  }
+}
+
+#ifdef NJ_DEVTOOLS
+// NJ_STALLS=<ms>,<average gap ms>: the game's thread sleeps now and then, at any moment, as on a computer that is short of breath.
+void maybe_stall() {
+  static int ms = 0, gap = 0;
+  static bool armed = false;
+  if (armed) return;
+  armed = true;
+  if (const char *e = NJ_ENV("NJ_STALLS")) std::sscanf(e, "%d,%d", &ms, &gap);
+  if (ms <= 0 || gap <= 0) return;
+  static std::function<void(GuestCpu &, uint64_t)> nap = [](GuestCpu &, uint64_t) {
+    std::this_thread::sleep_for(std::chrono::milliseconds(ms));
+    Timers::get().after((uint64_t)(g_guest->timebase_hz / 1000) * (1 + (uint64_t)std::rand() % (2 * gap)), nap);
+  };
+  Timers::get().after(g_guest->timebase_hz * 30ull, nap);
+}
+#endif
+
 // Ce que le microcode AX repond au CPU (protocole des courriers 0xBABE / 0xCDD1).
 void ax_mail(uint32_t mail) {
   static int state = 0;           // 0 attente, 1 adresse de liste attendue, 2 liste mixee
@@ -97,6 +188,11 @@ void ax_mail(uint32_t mail) {
   auto answer = [](uint16_t code) { reply_later(0xDCD10000u | code, true); };
   if (state == 1) {   // l'adresse de la liste de commandes : on mixe l'image, puis DSP_YIELD
     hle::ax_hle_command_list(mail, list_words);
+    lift_dsp_budget();
+    note_streams();
+#ifdef NJ_DEVTOOLS
+    maybe_stall();
+#endif
     answer(0x0002);
     state = 2;
     return;

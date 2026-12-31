@@ -91,6 +91,7 @@ struct Pipeline {
   std::atomic<int> state{0};   // 0 not made yet, 1 ready, -1 refused
   std::atomic<bool> taken{false};   // a thread is making it, or has made it
   id<MTLRenderPipelineState> pso = nil;
+  Pipeline *plain = nullptr;   // the same without the finer textures of the improved characters: drawn while this one is made
 };
 
 // Copies of the EFB (docs/METAL_NATIVE.md, 5). Every reduction is done in one pass: OpenGL halves the picture several times
@@ -1451,11 +1452,17 @@ fragment float4 f(constant U &u [[buffer(0)]]) { return u.color; })";
     Pipeline *&p = pipelines_[pipeline_key(program_, b)];
     if (p) {
       if (!p->taken) start(compile_, program_, b, p);   // still waiting in the list of other days: now
-      return p;
+      return usable(p);
     }
-    p = new Pipeline;
+    Pipeline *const made = p = new Pipeline;
     if (++new_pipelines_ == 4) loading_until_ = std::max(loading_until_, picture_ + 60);   // a new scene, not an object that comes into view
     save_recipe(program_, b);
+    static const bool alone = env_int("NJ_STANDIN", 1) == 0;
+    if (b.detailed && !alone) {
+      Blend plain = b;
+      plain.detailed = false;
+      if (const auto it = pipelines_.find(pipeline_key(program_, plain)); it != pipelines_.end()) made->plain = it->second;
+    }
     // Replays compile everything at once: same picture every time.
     static const bool now = NJ_ENV("NJ_NOBUDGET") != nullptr;
     if (now) {
@@ -1464,7 +1471,11 @@ fragment float4 f(constant U &u [[buffer(0)]]) { return u.color; })";
     } else {
       start(compile_, program_, b, p);
     }
-    return p;
+    return usable(made);
+  }
+
+  static Pipeline *usable(Pipeline *p) {
+    return p->plain && p->state.load(std::memory_order_acquire) == 0 && p->plain->state.load(std::memory_order_acquire) == 1 ? p->plain : p;
   }
 
   // `b` by value: a block would keep the address of a reference.

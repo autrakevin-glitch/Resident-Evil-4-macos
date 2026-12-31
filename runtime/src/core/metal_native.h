@@ -17,6 +17,8 @@ namespace nj::runtime::metal_native {
 
 #if defined(__APPLE__) && !defined(NJ_MOBILE)
 bool wanted();                    // graphics_api setting, or NJ_GRAPHICS
+bool metal4_available();          // this computer has Metal 4
+bool metal4_active();             // the open renderer sends its work with Metal 4
 bool active();                    // open() succeeded: no OpenGL context exists, no gl* function may be called
 bool open(SDL_Window *window);    // window made with SDL_WINDOW_METAL; false (reason logged): fall back
 void close();
@@ -49,6 +51,8 @@ bool efb_read(std::vector<uint8_t> &rgba, int &w, int &h);
 #else
 inline bool wanted() { return false; }
 inline bool active() { return false; }
+inline bool metal4_available() { return false; }
+inline bool metal4_active() { return false; }
 inline bool open(SDL_Window *) { return false; }
 inline void close() {}
 inline bool open_offscreen() { return false; }

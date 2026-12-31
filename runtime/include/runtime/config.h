@@ -10,7 +10,8 @@ namespace nj::runtime {
 // code qui distinguent encore l'adressage Wii.
 enum class Platform { GameCube, Wii };
 // Metal: macOS, through ANGLE (core/gl_backend.h). MetalNative: macOS, without OpenGL (core/metal_native.h).
-enum class Backend { OpenGL, Metal, MetalNative };
+// Metal4: MetalNative sending its work with the commands of Metal 4 (core/metal4_queue.mm); MetalNative where there is no Metal 4.
+enum class Backend { OpenGL, Metal, MetalNative, Metal4 };
 const char *backend_name(Backend b);                  // as in config.toml and NJ_GRAPHICS
 Backend backend_from_name(const std::string &name);   // unknown: OpenGL
 

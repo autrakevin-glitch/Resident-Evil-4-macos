@@ -47,10 +47,10 @@ static std::string trim_left(const std::string &s) {
 }
 
 const char *backend_name(Backend b) {
-  return b == Backend::Metal ? "metal" : b == Backend::MetalNative ? "metal-native" : "opengl";
+  return b == Backend::Metal ? "metal" : b == Backend::MetalNative ? "metal-native" : b == Backend::Metal4 ? "metal4" : "opengl";
 }
 Backend backend_from_name(const std::string &name) {
-  for (Backend b : {Backend::Metal, Backend::MetalNative})
+  for (Backend b : {Backend::Metal, Backend::MetalNative, Backend::Metal4})
     if (name == backend_name(b)) return b;
   return Backend::OpenGL;
 }

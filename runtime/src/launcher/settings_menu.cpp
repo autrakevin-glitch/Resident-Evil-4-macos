@@ -1272,20 +1272,31 @@ void menu_frame(SDL_Window *window) {
             }
 #if defined(__APPLE__) && !defined(NJ_MOBILE)
             {   // chosen here, applied at the next launch (the window is made for one of them)
-                static const char *const api_names[] = {"OpenGL", N_("Metal (native)"), "Metal (ANGLE)"};
-                static const int api_values[] = {(int)Backend::OpenGL, (int)Backend::MetalNative, (int)Backend::Metal};
+                static const char *api_names[4];
+                static int api_values[4], api_n = 0;
                 static int m_api = 0;
-                const bool have_angle = gl_backend_metal_available();
+                const bool have_angle = gl_backend_metal_available(), have_4 = metal_native::metal4_available();
+                if (!api_n) {
+                    auto one = [](const char *name, Backend b) { api_names[api_n] = name; api_values[api_n++] = (int)b; };
+                    one("OpenGL", Backend::OpenGL);
+                    one(N_("Metal (native)"), Backend::MetalNative);
+                    if (have_4) one("Metal 4 (test)", Backend::Metal4);
+                    if (have_angle) one("Metal (ANGLE)", Backend::Metal);
+                }
                 m_api = (int)Config::get().backend;
                 if (m_api == (int)Backend::Metal && !have_angle) m_api = (int)Backend::OpenGL;   // what the game really does
-                choice(c, "Graphics API", m_api, api_names, api_values, have_angle ? 3 : 2,
-                       have_angle ? "OpenGL: the most tested. Metal (native): usually the fastest, still being tested. Metal (ANGLE): OpenGL translated to Metal. Used from the next launch."
-                                  : "OpenGL: the most tested. Metal (native): usually the fastest, still being tested. Used from the next launch.");
+                if (m_api == (int)Backend::Metal4 && !have_4) m_api = (int)Backend::MetalNative;
+                static const std::string hint = std::string("OpenGL: the most tested. Metal (native): usually the fastest, still being tested. ") +
+                    (have_4 ? "Metal 4: the same picture sent the new way of macOS 26, a test. " : "") +
+                    (have_angle ? "Metal (ANGLE): OpenGL translated to Metal. " : "") + "Used from the next launch.";
+                choice(c, "Graphics API", m_api, api_names, api_values, api_n, hint.c_str());
                 c.options.back().on_change = [](int v) { Config::get().backend = (Backend)v; };
-                static const auto in_use = [] { return metal_native::active() ? Backend::MetalNative : nj::angle::on ? Backend::Metal : Backend::OpenGL; };
-                const bool tried = metal_native::wanted() ? m_api == (int)Backend::MetalNative : gl_backend_want_metal() && m_api == (int)Backend::Metal;
+                static const auto in_use = [] {
+                    return metal_native::active() ? (metal_native::metal4_active() ? Backend::Metal4 : Backend::MetalNative) : nj::angle::on ? Backend::Metal : Backend::OpenGL;
+                };
+                const bool tried = metal_native::wanted() ? m_api == (int)Backend::MetalNative || m_api == (int)Backend::Metal4 : gl_backend_want_metal() && m_api == (int)Backend::Metal;
                 c.options.back().warn = NJ_ENV("NJ_GRAPHICS") ? "Started with a fixed choice (NJ_GRAPHICS), which wins this time."
-                                        : tried ? "It could not start on this computer: the game is using OpenGL."
+                                        : tried && !metal_native::active() ? "It could not start on this computer: the game is using OpenGL."
                                                 : "Restart the game to apply this change.";
                 c.options.back().warn_when = [](int v) { return (Backend)v != in_use(); };
             }

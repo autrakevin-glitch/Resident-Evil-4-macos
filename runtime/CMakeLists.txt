@@ -314,7 +314,7 @@ if(APPLE AND NOT NJ_MOBILE)
     target_sources(njruntime PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src/launcher/host_macos.cpp)
     target_link_libraries(njruntime PUBLIC "-framework CoreVideo")   # metal_sync.cpp
     # native Metal output (docs/METAL_NATIVE.md)
-    set(_metal_native src/core/metal_native.mm src/launcher/files_macos.mm src/hle/gx/metal_textures.mm src/hle/gx/renderer_metal.mm src/hle/gx/tev_msl.cpp)
+    set(_metal_native src/core/metal_native.mm src/core/metal4_queue.mm src/launcher/files_macos.mm src/hle/gx/metal_textures.mm src/hle/gx/renderer_metal.mm src/hle/gx/tev_msl.cpp)
     list(TRANSFORM _metal_native PREPEND ${CMAKE_CURRENT_SOURCE_DIR}/)
     target_sources(njruntime PRIVATE ${_metal_native})
     list(FILTER _metal_native INCLUDE REGEX "[.]mm$")

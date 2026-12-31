@@ -49,7 +49,7 @@ struct State {
   dispatch_semaphore_t free_slots = nullptr;
   Slot slots[kInFlight];
   int slot = 0;
-  bool vsync = true;
+  bool vsync = true, metal4 = false;
   std::string name;
   // the picture being drawn
   id<CAMetalDrawable> drawable = nil;
@@ -249,12 +249,27 @@ void write_bmp(const std::string &path, const uint8_t *bgra, int w, int h, int p
 bool wanted() {
   static const bool v = [] {
     const char *e = NJ_ENV("NJ_GRAPHICS");
-    if (e) return std::strcmp(e, "metal-native") == 0;
-    return Config::get().backend == Backend::MetalNative;
+    if (e) return std::strcmp(e, "metal-native") == 0 || std::strcmp(e, "metal4") == 0;
+    return Config::get().backend == Backend::MetalNative || Config::get().backend == Backend::Metal4;
   }();
   return v;
 }
 bool active() { return s != nullptr; }
+bool metal4_available() {
+  static const bool v = metal4_here(MTLCreateSystemDefaultDevice());
+  return v;
+}
+bool metal4_active() { return s && s->metal4; }
+
+static void make_queue(State *n) {
+  const char *e = NJ_ENV("NJ_GRAPHICS");
+  if (e ? std::strcmp(e, "metal4") == 0 : Config::get().backend == Backend::Metal4) {
+    n->queue = metal4_queue(n->device, n->layer);
+    n->metal4 = n->queue != nil;
+    if (!n->metal4) { NJ_ERR << "[METAL-N] no Metal 4 here: native Metal is used" << std::endl; }
+  }
+  if (!n->queue) n->queue = [n->device newCommandQueue];
+}
 const char *device_name() { return s ? s->name.c_str() : ""; }
 
 id<MTLDevice> device() { return s ? s->device : nil; }
@@ -267,7 +282,7 @@ bool open_offscreen() {
     State *n = new State;
     n->device = device;
     n->name = device.name.UTF8String;
-    n->queue = [device newCommandQueue];
+    make_queue(n);
     n->free_slots = dispatch_semaphore_create(kInFlight);
     s = n;
     return n->queue != nil;
@@ -299,7 +314,6 @@ bool open(SDL_Window *window) {
     n->layer = layer;
     n->device = device;
     n->name = device.name.UTF8String;
-    n->queue = [device newCommandQueue];
     n->free_slots = dispatch_semaphore_create(kInFlight);
     layer.device = device;
     layer.pixelFormat = kLayerFormat;
@@ -307,18 +321,17 @@ bool open(SDL_Window *window) {
     layer.opaque = YES;
     layer.maximumDrawableCount = 3;
     layer.displaySyncEnabled = YES;
+    make_queue(n);
     s = n;
     if (!n->queue || !make_ui_pipeline()) {
       close();
       return false;
     }
-    bool metal4 = false;
-    if (@available(macOS 26.0, *)) metal4 = [device supportsFamily:MTLGPUFamilyMetal4];
     SDL_DisplayMode mode{};
     const int display = SDL_GetWindowDisplayIndex(window);
     if (SDL_GetCurrentDisplayMode(display >= 0 ? display : 0, &mode) == 0 && mode.refresh_rate > 0)
       pace().refresh_ms = 1000.0 / mode.refresh_rate;
-    NJ_LOG << "[METAL-N] " << n->name << " | Metal 3 yes, Metal 4 " << (metal4 ? "yes" : "no") << " | layer "
+    NJ_LOG << "[METAL-N] " << n->name << " | Metal 3 yes, Metal 4 " << (n->metal4 ? "in use" : metal4_here(device) ? "yes" : "no") << " | layer "
            << layer.drawableSize.width << "x" << layer.drawableSize.height << " | display " << mode.refresh_rate << " Hz"
            << std::endl;
     return true;

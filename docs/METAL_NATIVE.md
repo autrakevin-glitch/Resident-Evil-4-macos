@@ -86,16 +86,22 @@ times per picture, so this is where most of the gain or loss will be decided.
 - Peeks keep the present rule: answered from the previous picture, never waiting for the GPU. A blit to a shared buffer
   read when the command buffer completes.
 
-## 6. Where Metal 4 may help
+## 6. Metal 4
 
-Not needed for any stage. In order of interest:
+F10 > Display > Graphics API > **Metal 4 (test)**, or `NJ_GRAPHICS=metal4`. Offered only where macOS is 26 or later and the
+GPU supports it; if it cannot start, Metal 3 is used. It is the same renderer: only the way the work reaches the GPU changes
+(`MTL4CommandQueue`, command allocators, argument tables, residency sets).
 
-- `MTL4Compiler` with *unspecialized* pipeline states: one compiled shader, blend and masks filled in later. This removes
-  most repeated compilation, a source of stutter.
-- `MTL4PipelineDataSetSerializer` / `MTL4Archive`: collects the pipelines really used, replacing the archive of section 4.
-- `MTL4ArgumentTable` and `MTL4CommandAllocator`: less CPU time per draw. Worth it only if encoding shows up in measures.
+Measured on an M1 with 8 GB, macOS 27, 4x, HD textures, forest with fast turns (about 13,600 draws), two runs of each:
 
-Each is adopted only if it measures better than the Metal 3 path on the same recording.
+| | pictures on time | CPU per picture | GPU per picture | memory |
+|---|---|---|---|---|
+| Metal 3 | 99.43 %, 99.43 % | 3.69, 3.72 ms | 8.17, 8.15 ms | 373, 375 MB |
+| Metal 4 | 99.35 %, 99.25 % | 3.82, 3.73 ms | 8.01, 8.07 ms | 386, 386 MB |
+
+The same within the noise, and the same picture in nine recordings (at most 75 pixels apart, as between two runs of one of
+them). So Metal 3 stays the default. What could still give something, not done: *unspecialized* pipeline states of
+`MTL4Compiler`, for fewer compilations, and `MTL4Archive`.
 
 ## 7. Comparing with OpenGL
 
@@ -139,7 +145,7 @@ reported. ANGLE is far because it has no texture LOD bias: with `NJ_METAL_NOBIAS
 5. **Full picture**: movies, menu background, 60 FPS interpolation done. A movie written by the processor (debug disc) has
    not been tried. HD textures still to check.
 6. **Pipelines on disk** and measures against OpenGL and ANGLE: done. Joined passes: to do.
-7. **Metal 4**, if stage 6 shows something to gain.
+7. **Metal 4** (done, optional): no faster on an M1, see section 6.
 8. Entry in the settings menu. Done; it is not the default.
 
 ## Trying it

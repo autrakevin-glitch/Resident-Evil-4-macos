@@ -45,6 +45,7 @@ using namespace nj::obf_litteraux;   // "texte"_g : chiffre dans le binaire
 #include <mutex>
 #include <thread>
 
+#include "input/re4_context.h"
 #include "runtime/env.h"
 #include "runtime/log.h"
 #include "runtime/njprof.h"
@@ -360,6 +361,7 @@ struct VtxSlot {
     const GxOp* a;
     std::vector<float> orig;   // positions (et normales) de B, 3 ou 6 par sommet
     bool norm;
+    std::vector<float> ends;   // in place of the vertices of A, in a fast turn
 };
 struct ProjSlot {
     GxOp* b;
@@ -386,13 +388,13 @@ constexpr float kFar = 1500.0f;
 
 // Rotation entre deux matrices 3x4 : vrai si aucune des trois lignes n'a tourne de plus de ~20 degres
 // (cosinus > 0,94). Au-dela, c'est une coupure de camera ou un objet qui change de plan : pas de melange.
-bool rot_close(const float* a, const float* b) {
+bool rot_close(const float* a, const float* b, float least = 0.94f) {
     for (int r = 0; r < 3; ++r) {
         const float* pa = a + r * 4;
         const float* pb = b + r * 4;
         const float la = std::sqrt(pa[0] * pa[0] + pa[1] * pa[1] + pa[2] * pa[2]);
         const float lb = std::sqrt(pb[0] * pb[0] + pb[1] * pb[1] + pb[2] * pb[2]);
-        if (la > 0.0f && lb > 0.0f && (pa[0] * pb[0] + pa[1] * pb[1] + pa[2] * pb[2]) / (la * lb) < 0.94f)
+        if (la > 0.0f && lb > 0.0f && (pa[0] * pb[0] + pa[1] * pb[1] + pa[2] * pb[2]) / (la * lb) < least)
             return false;
     }
     return true;
@@ -554,11 +556,78 @@ void group_draws() {
 // Only rigid geometry (same vertices in A and B) is paired here. Skinned or CPU-animated parts share signature and
 // matrix, and apply() mixes their vertices: any change to their draw order tears the character apart.
 constexpr int kNoMatch = -1, kOldRule = -2;
+float s_cam_deg = -1.0f;   // how far the camera turned, in degrees
+// A flick of the mouse turns the view more than 20 degrees from one picture of the game to the next. That used to be taken for a change of
+// camera: no in-between picture, 30 pictures per second as long as the flick lasted. Up to 60 degrees in play the draws that stay in the
+// world now turn with the camera, by half its angle; mixing their matrices would shrink them. NJ_FI_TURN=<degrees>: 20 = as before.
+float turn_limit() {
+    static const float deg = [] {
+        const char* e = NJ_ENV("NJ_FI_TURN");
+        return e ? (float)std::atof(e) : 60.0f;
+    }();
+    if (test_mode()) return deg;
+    const auto ctx = nj::runtime::input::re4_context_read();
+    return ctx.valid && ctx.mode == nj::runtime::input::Re4Mode::Gameplay ? deg : 20.0f;   // films change of camera on purpose
+}
+float turn_from() {   // below this many degrees, mixed as always
+    static const float deg = [] {
+        const char* e = NJ_ENV("NJ_FI_TURN_FROM");
+        return e ? (float)std::atof(e) : 15.0f;
+    }();
+    return deg;
+}
+// The movement of the camera and half of it, as matrices from the eye of A.
+struct Turn {
+    bool on = false;
+    float cam[12], inv[3][3], half[12];
+    void set(const float* m, const float (&i)[3][3], float deg) {
+        std::memcpy(cam, m, sizeof cam);
+        std::memcpy(inv, i, sizeof inv);
+        const float s2 = 2.0f * std::sin(deg / 57.29578f);
+        const float ax[3] = {(m[9] - m[6]) / s2, (m[2] - m[8]) / s2, (m[4] - m[1]) / s2};
+        const float a = deg * 0.5f / 57.29578f, c = std::cos(a), s = std::sin(a), k = 1.0f - c;
+        const float R[9] = {c + ax[0] * ax[0] * k, ax[0] * ax[1] * k - ax[2] * s, ax[0] * ax[2] * k + ax[1] * s,
+                            ax[1] * ax[0] * k + ax[2] * s, c + ax[1] * ax[1] * k, ax[1] * ax[2] * k - ax[0] * s,
+                            ax[2] * ax[0] * k - ax[1] * s, ax[2] * ax[1] * k + ax[0] * s, c + ax[2] * ax[2] * k};
+        float eye[3];
+        for (int r = 0; r < 3; ++r) eye[r] = -(inv[r][0] * m[3] + inv[r][1] * m[7] + inv[r][2] * m[11]) * 0.5f;
+        for (int r = 0; r < 3; ++r) {
+            for (int q = 0; q < 3; ++q) half[r * 4 + q] = R[r * 3 + q];
+            half[r * 4 + 3] = -(R[r * 3] * eye[0] + R[r * 3 + 1] * eye[1] + R[r * 3 + 2] * eye[2]);
+        }
+        on = true;
+    }
+    void ahead(const float* p, float* o) const {   // a point of A seen by the camera of B
+        for (int r = 0; r < 3; ++r) o[r] = cam[r * 4] * p[0] + cam[r * 4 + 1] * p[1] + cam[r * 4 + 2] * p[2] + cam[r * 4 + 3];
+    }
+    // apply() takes the mean of two ends: the end that gives the place halfway through the turn. w: 1 for points, 0 for directions.
+    void end(const float* a, const float* b, float w, float* o) const {
+        float d[3], m[3];
+        for (int r = 0; r < 3; ++r) d[r] = b[r] - w * cam[r * 4 + 3];
+        for (int r = 0; r < 3; ++r) m[r] = 0.5f * (a[r] + inv[r][0] * d[0] + inv[r][1] * d[1] + inv[r][2] * d[2]);
+        for (int r = 0; r < 3; ++r) o[r] = 2.0f * (half[r * 4] * m[0] + half[r * 4 + 1] * m[1] + half[r * 4 + 2] * m[2] + w * half[r * 4 + 3]) - b[r];
+    }
+    void end_mtx(const float* apos, const float* anrm, const float* bpos, const float* bnrm, float* o) const {   // 12 + 9 numbers
+        for (int c = 0; c < 4; ++c) {
+            const float a[3] = {apos[c], apos[4 + c], apos[8 + c]}, b[3] = {bpos[c], bpos[4 + c], bpos[8 + c]};
+            float e[3];
+            end(a, b, c == 3 ? 1.0f : 0.0f, e);
+            for (int r = 0; r < 3; ++r) o[r * 4 + c] = e[r];
+        }
+        for (int c = 0; c < 3; ++c) {
+            const float a[3] = {anrm[c], anrm[3 + c], anrm[6 + c]}, b[3] = {bnrm[c], bnrm[3 + c], bnrm[6 + c]};
+            float e[3];
+            end(a, b, 0.0f, e);
+            for (int r = 0; r < 3; ++r) o[12 + r * 3 + c] = e[r];
+        }
+    }
+};
 
 // pair[j] : index in s_info_a for s_info_b[j], kNoMatch, or kOldRule (leave it to the loop below).
 // cam_out / have_cam: the camera movement from A to B, when it could be estimated.
 std::vector<int> pair_instances(const Groups& G, float cam_out[12], bool& have_cam, bool& cam_sure) {
     have_cam = cam_sure = false;
+    s_cam_deg = -1.0f;
     std::vector<int> pair(s_info_b.size(), kOldRule);
     static const bool off = [] {
         const char* e = NJ_ENV("NJ_FI_MATCH");
@@ -566,6 +635,7 @@ std::vector<int> pair_instances(const Groups& G, float cam_out[12], bool& have_c
     }();
     if (off)
         return pair;
+    const float limit_deg = turn_limit(), least = limit_deg > 20.0f ? std::cos(limit_deg / 57.29578f) : 0.94f;
     struct Uniq { const float* a; const float* b; };
     std::vector<Uniq> uniq;
     for (size_t j = 0; j < s_info_b.size(); ++j) {
@@ -579,7 +649,7 @@ std::vector<int> pair_instances(const Groups& G, float cam_out[12], bool& have_c
             continue;
         const float* ma = s_a[da.idx].xf_pos;
         const float* mb = s_b[db.idx].xf_pos;
-        if (rot_close(ma, mb))
+        if (rot_close(ma, mb, least))
             uniq.push_back({ma, mb});
     }
     auto tol = [](const float* t) { return 8.0f + 0.002f * std::sqrt(t[0] * t[0] + t[1] * t[1] + t[2] * t[2]); };
@@ -619,13 +689,14 @@ std::vector<int> pair_instances(const Groups& G, float cam_out[12], bool& have_c
         return pair;
     std::memcpy(cam_out, cam, sizeof cam);
     have_cam = true;
+    s_cam_deg = std::acos(std::clamp((cam[0] + cam[5] + cam[10] - 1.0f) * 0.5f, -1.0f, 1.0f)) * 57.29578f;
     static const bool fill = [] {
         const char* e = NJ_ENV("NJ_FI_FILL");
         return !(e && e[0] == '0');
     }();
     const float still[3] = {0.0f, 0.0f, 0.0f}, moved[3] = {cam[3], cam[7], cam[11]};
     static const float same[12] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0};
-    cam_sure = fill && uniq.size() >= 20 && best_score * 2 >= (uniq.size() + check - 1) / check && rot_close(cam, same) && dist3(moved, still) < kJump;
+    cam_sure = fill && uniq.size() >= 20 && best_score * 2 >= (uniq.size() + check - 1) / check && rot_close(cam, same, least) && dist3(moved, still) < kJump;
     std::vector<uint8_t> used(s_info_a.size(), 0);
     std::vector<uint32_t> first(G.start);   // members before this one are all used
     // Pass 0: instances exactly where the camera movement puts them. Pass 1: the rest (moving ones), nearest first.
@@ -758,6 +829,9 @@ Verdict build_slots() {
     const bool flat_sure = v.flat_sure = pair_flat(paired);
     have_cam = have_cam && inverse3(cam, cam_inv);
     v.cam_sure = v.cam_sure && have_cam;
+    Turn turn;
+    if (v.cam_sure && s_cam_deg > turn_from() && turn_limit() > 20.0f)
+        turn.set(cam, cam_inv, s_cam_deg);
     // A rigid draw without a usable partner (new on screen, state changed, crossed instance) must not stay at B while
     // the rest of the picture is halfway: that opens gaps in doors and walls for one picture. Its place in A is B seen
     // by the previous camera. NJ_FI_CAM=0: left at B.
@@ -779,8 +853,12 @@ Verdict build_slots() {
             }
             a[r * 4 + 3] = cam_inv[r][0] * (b[3] - cam[3]) + cam_inv[r][1] * (b[7] - cam[7]) + cam_inv[r][2] * (b[11] - cam[11]);
         }
-        if (!rot_close(a.data(), b))
+        if (turn.on) {
+            const std::array<float, 21> seen = a;
+            turn.end_mtx(seen.data(), seen.data() + 12, b, c.xf_nrm, a.data());
+        } else if (!rot_close(a.data(), b)) {
             return;
+        }
         MtxSlot s{&c, a.data(), a.data() + 12, {}, {}};
         std::memcpy(s.orig_pos, c.xf_pos, sizeof s.orig_pos);
         std::memcpy(s.orig_nrm, c.xf_nrm, sizeof s.orig_nrm);
@@ -815,7 +893,12 @@ Verdict build_slots() {
             if (used[i])
                 continue;
             const DrawInfo& da = s_info_a[i];
-            const float d = (db.mtx && da.mtx) ? dist3(da.t, db.t) : 0.0f;
+            float d = (db.mtx && da.mtx) ? dist3(da.t, db.t) : 0.0f;
+            if (turn.on && d > 0.0f) {
+                float p[3];
+                turn.ahead(da.t, p);
+                d = std::min(d, dist3(p, db.t));
+            }
             if (looked++ == 0 && d <= limit) {   // le jeu dessine dans le meme ordre d'une image a l'autre
                 best = (int) i;
                 break;
@@ -855,14 +938,29 @@ Verdict build_slots() {
             }
         }
         if (c.xf_gpu && a.xf_gpu) {
-            if (!rot_close(c.xf_pos, a.xf_pos)) {
+            bool world = false;   // it stays in the world while the camera turns (otherwise it goes with the camera, as Leon does)
+            if (turn.on && !db.flat) {
+                const float ta[3] = {a.xf_pos[3], a.xf_pos[7], a.xf_pos[11]}, tb[3] = {c.xf_pos[3], c.xf_pos[7], c.xf_pos[11]};
+                float p[3];
+                turn.ahead(ta, p);
+                world = !rot_close(c.xf_pos, a.xf_pos) || dist3(p, tb) < dist3(ta, tb);
+            }
+            if (world) {
+                std::array<float, 21>& e = s_synth.emplace_back();
+                turn.end_mtx(a.xf_pos, a.xf_nrm, c.xf_pos, c.xf_nrm, e.data());
+                refs.push_back({db.idx, e.data(), c.xf_pos});
+                MtxSlot s{&c, e.data(), e.data() + 12, {}, {}};
+                std::memcpy(s.orig_pos, c.xf_pos, sizeof s.orig_pos);
+                std::memcpy(s.orig_nrm, c.xf_nrm, sizeof s.orig_nrm);
+                s_mtx.push_back(s);
+            } else if (!rot_close(c.xf_pos, a.xf_pos)) {
                 ++v.turned;
                 follow_camera(c);
                 continue;
-            }
-            if (!db.flat)
+            } else if (!db.flat) {
                 refs.push_back({db.idx, a.xf_pos, c.xf_pos});
-            if (std::memcmp(c.xf_pos, a.xf_pos, sizeof c.xf_pos) != 0 || std::memcmp(c.xf_nrm, a.xf_nrm, sizeof c.xf_nrm) != 0) {
+            }
+            if (!world && (std::memcmp(c.xf_pos, a.xf_pos, sizeof c.xf_pos) != 0 || std::memcmp(c.xf_nrm, a.xf_nrm, sizeof c.xf_nrm) != 0)) {
                 MtxSlot s{&c, a.xf_pos, a.xf_nrm, {}, {}};
                 std::memcpy(s.orig_pos, c.xf_pos, sizeof s.orig_pos);
                 std::memcpy(s.orig_nrm, c.xf_nrm, sizeof s.orig_nrm);
@@ -887,9 +985,27 @@ Verdict build_slots() {
                     far = std::max(far, dd);
                 }
             }
+            // Already in front of the eye, and in the world: the turn of the camera is taken apart from its own movement.
+            std::vector<float> ends;
+            if (turn.on && differs && !c.xf_gpu && !db.flat) {
+                float with_eye = 0.0f, in_world = 0.0f, p[3];
+                for (size_t i = 0; i < nv; ++i) {
+                    turn.ahead(va[i].pos, p);
+                    with_eye = std::max(with_eye, dist3(va[i].pos, vb[i].pos));
+                    in_world = std::max(in_world, dist3(p, vb[i].pos));
+                }
+                if (in_world < with_eye) {
+                    far = in_world;
+                    ends.resize(nv * 6);
+                    for (size_t i = 0; i < nv; ++i) {
+                        turn.end(va[i].pos, vb[i].pos, 1.0f, &ends[i * 6]);
+                        if (norm) turn.end(va[i].norm, vb[i].norm, 0.0f, &ends[i * 6 + 3]);
+                    }
+                }
+            }
             if (differs && far <= kFar) {
                 c.own_vertices();   // modifies par apply() : copie privee
-                VtxSlot s{&c, &a, {}, norm};
+                VtxSlot s{&c, &a, {}, norm, std::move(ends)};
                 const int w = norm ? 6 : 3;
                 s.orig.resize(nv * w);
                 for (size_t i = 0; i < nv; ++i) {
@@ -955,10 +1071,10 @@ void apply(float t) {
         for (size_t i = 0; i < vb.size(); ++i) {
             const float* o = &s.orig[i * w];
             for (int k = 0; k < 3; ++k)
-                vb[i].pos[k] = va[i].pos[k] * u + o[k] * t;
+                vb[i].pos[k] = (s.ends.empty() ? va[i].pos[k] : s.ends[i * 6 + k]) * u + o[k] * t;
             if (s.norm)
                 for (int k = 0; k < 3; ++k)
-                    vb[i].norm[k] = va[i].norm[k] * u + o[3 + k] * t;
+                    vb[i].norm[k] = (s.ends.empty() ? va[i].norm[k] : s.ends[i * 6 + 3 + k]) * u + o[3 + k] * t;
         }
     }
     for (auto& s : s_proj)
@@ -1086,6 +1202,18 @@ void render_final(FrameRenderer* r) {
 
 void interp_new_frame(std::vector<GxOp>& frame, FrameRenderer* r, double parse_s) {
     const Clock::time_point now = Clock::now();
+    // NJ_FI_SKIP=<n> (FifoReplay): only one picture in n takes part, the others are drawn as they are: a recorded turn becomes n times faster,
+    // and the picture in the middle, really recorded, tells what the in-between one should look like.
+    if (static const int skip = [] { const char* e = NJ_ENV("NJ_FI_SKIP"); return e ? std::atoi(e) : 0; }(); skip > 1) {
+        static int at = 0;
+        if (at++ % skip) {
+            if (!s_b_exact) apply(1.0f);
+            s_pending_final = false;
+            if (r) r->draw_frame(frame);
+            frame.clear();
+            return;
+        }
+    }
     s_parse_beside = parse_s < 0.0;
     if (parse_s > 0.0 && parse_s < 0.2)
         s_parse_s = s_parse_s * 0.8 + parse_s * 0.2;
@@ -1119,7 +1247,7 @@ void interp_new_frame(std::vector<GxOp>& frame, FrameRenderer* r, double parse_s
         const Verdict v = build_slots();
         static const bool log = NJ_ENV("NJ_FI_LOG") != nullptr;
         if (log)
-            NJ_LOG << "[FI] draws=" << v.draws << " matched=" << v.matched << " turned=" << v.turned << " filled=" << v.filled << (v.cam_sure ? " camera" : " ?") << (v.ok() ? "" : " REFUSED") << " mixed=" << s_mtx.size() << '+'
+            NJ_LOG << "[FI] draws=" << v.draws << " matched=" << v.matched << " turned=" << v.turned << " filled=" << v.filled << (v.cam_sure ? " camera" : " ?") << " deg=" << s_cam_deg << (v.ok() ? "" : " REFUSED") << " mixed=" << s_mtx.size() << '+'
                    << s_vtx.size() << " interface="
                    << std::count_if(s_info_b.begin(), s_info_b.end(), [](const DrawInfo& d) { return d.flat; })
                    << (v.flat_sure ? " moves" : " as drawn") << std::endl;

@@ -275,7 +275,10 @@ public:
       const auto t0 = Clock::now();
       ++hle::g_tex_frame;
       ensure_efb();
+      part_[1] = part_[2] = part_[3] = 0;
+      kept_now_ = 0;
       begin_picture();
+      part_[0] = std::chrono::duration<double, std::milli>(Clock::now() - t0).count();
       if (!recipes_read_) read_recipes();
       tidy_kept();
       waited_ms_ = 0;
@@ -314,7 +317,15 @@ public:
       pass();   // a picture without any draw still has its clears
       end_picture();
       stat_.draws += (unsigned)draw;
-      stat_.cpu_ms += std::chrono::duration<double, std::milli>(Clock::now() - t0).count();
+      const double took = std::chrono::duration<double, std::milli>(Clock::now() - t0).count();
+      stat_.cpu_ms += took;
+      // A picture that took long says where the time went (the journal of a game played for real is the best test there is).
+      static const int least = env_int("NJ_SLOW_MS", 14);
+      if (took > least && !(least >= 14 && slow_logged_ && picture_ < slow_logged_ + 15)) {
+        slow_logged_ = picture_;
+        NJ_LOG << "[SLOW] picture=" << picture_ << " ms=" << took << " gpu_slot=" << part_[0] << " textures=" << part_[1] << " shapes=" << part_[2] << " (" << kept_now_
+               << " vertices) pipelines=" << waited_ms_ << " smooth=" << part_[3] << " draws=" << draw << std::endl;
+      }
       report();
     }
   }
@@ -351,7 +362,8 @@ private:
       const auto t0 = Clock::now();
       dispatch_group_wait(soft_group_, DISPATCH_TIME_FOREVER);
       soft_n_ = 0;
-      stat_.smooth_ms += std::chrono::duration<double, std::milli>(Clock::now() - t0).count();   // the wait
+      part_[3] = std::chrono::duration<double, std::milli>(Clock::now() - t0).count();   // the wait
+      stat_.smooth_ms += part_[3];
     }
     dispatch_semaphore_t slots = slots_;
     Shared *sh = shared_;
@@ -873,7 +885,8 @@ fragment float4 f(constant U &u [[buffer(0)]]) { return u.color; })";
     if (k.first != kNone) return k.seen = picture_, k.first;
     if (k.seen != picture_) k.seen = picture_, ++k.times;
     if (k.times < 3) return kNone;   // a shape that changes is drawn in two pictures at most
-    if (kept_used_ + n > kKeptVertices) return kept_full_ = true, kNone;
+    if (kept_used_ + n > kept_room()) return kept_full_ = true, kNone;
+    const auto t0 = Clock::now();
     Vertex *to = (Vertex *)kept_buf_.contents + kept_used_;
     for (uint32_t i = 0; i < n; ++i) {
       Vertex v{};
@@ -882,6 +895,8 @@ fragment float4 f(constant U &u [[buffer(0)]]) { return u.color; })";
     }
     k.first = kept_used_;
     kept_used_ += n;
+    kept_now_ += n;
+    part_[2] += std::chrono::duration<double, std::milli>(Clock::now() - t0).count();
     return k.first;
   }
   // Before a picture. A full buffer is left to the pictures that still use it.
@@ -896,6 +911,13 @@ fragment float4 f(constant U &u [[buffer(0)]]) { return u.color; })";
       kept_most_ = kept_at_.size() + 20000;
     }
   }
+  static uint32_t kept_room() {
+    static const uint32_t most = std::min<uint32_t>(kKeptVertices, (uint32_t)env_int("NJ_KEPT_VERTICES", (int)kKeptVertices));   // tests: fills up sooner
+    return most;
+  }
+  double part_[4] = {};   // of this picture, in ms: wait for the GPU, textures, shapes written to stay, wait for the smooth characters
+  uint32_t kept_now_ = 0;
+  uint64_t slow_logged_ = 0;
   std::unordered_map<uint64_t, Kept> kept_at_;
   id<MTLBuffer> kept_buf_ = nil;
   uint32_t kept_used_ = 0;
@@ -1010,7 +1032,11 @@ fragment float4 f(constant U &u [[buffer(0)]]) { return u.color; })";
   void bind_state() {
     const uint32_t d = dirty_;
     dirty_ = 0;
-    if (d & (kTex | kOther)) bind_textures();
+    if (d & (kTex | kOther)) {
+      const auto t0 = Clock::now();
+      bind_textures();
+      part_[1] += std::chrono::duration<double, std::milli>(Clock::now() - t0).count();
+    }
     if (d & (kPe | kOther)) want_.depth = depth_state((g_gxregs.bp[0x40] & 1) ? (g_gxregs.bp[0x40] >> 1) & 7 : 7,
                                                      (g_gxregs.bp[0x40] & 0x11) == 0x11);
     if (d & kOther) {

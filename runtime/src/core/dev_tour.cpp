@@ -80,6 +80,11 @@ int knob(const char *name, int def) {
     // une chaine (~5 % du fil du jeu au S5, simpleperf 13/11, appele par liste et par dessin rejoue).
     static const bool native = std::getenv("NJ_NATIVE") != nullptr && std::getenv("NJ_KNOBS") == nullptr;
     if (native) return def;
+    // No file: no lock. The threads that decode ask for every draw, and spent two thirds of their time waiting for one another here.
+    static std::atomic<bool> none{false};
+    static std::atomic<int64_t> next{0};
+    const int64_t ms = std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now().time_since_epoch()).count();
+    if (none.load(std::memory_order_relaxed) && ms < next.load(std::memory_order_relaxed)) return def;
     static std::mutex mu;
     static std::map<std::string, int> kv;
     static Clock::time_point last;
@@ -92,6 +97,8 @@ int knob(const char *name, int def) {
         std::string k;
         int v;
         while (f >> k >> v) kv[k] = v;
+        none = kv.empty();
+        next = ms + 400;
     }
     const auto it = kv.find(name);
     return it == kv.end() ? def : it->second;

@@ -616,6 +616,8 @@ void group_draws() {
 // matrix, and apply() mixes their vertices: any change to their draw order tears the character apart.
 constexpr int kNoMatch = -1, kOldRule = -2;
 float s_cam_deg = -1.0f;   // how far the camera turned, in degrees
+float s_cam_moved = 0.0f;  // and moved, with how many draws agree (NJ_FI_LOG)
+size_t s_cam_score = 0, s_cam_uniq = 0, s_cam_check = 1;
 // A flick of the mouse turns the view more than 20 degrees from one picture of the game to the next. That used to be taken for a change of
 // camera: no in-between picture, 30 pictures per second as long as the flick lasted. Up to 60 degrees in play the draws that stay in the
 // world now turn with the camera, by half its angle; mixing their matrices would shrink them. NJ_FI_TURN=<degrees>: 20 = as before.
@@ -755,7 +757,14 @@ std::vector<int> pair_instances(const Groups& G, float cam_out[12], bool& have_c
     }();
     const float still[3] = {0.0f, 0.0f, 0.0f}, moved[3] = {cam[3], cam[7], cam[11]};
     static const float same[12] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0};
-    cam_sure = fill && uniq.size() >= 20 && best_score * 2 >= (uniq.size() + check - 1) / check && rot_close(cam, same, least) && dist3(moved, still) < kJump;
+    s_cam_moved = dist3(moved, still); s_cam_score = best_score; s_cam_uniq = uniq.size(); s_cam_check = check;
+    // A room made of repeated pieces has a dozen draws to ask: enough when every one of them says the same (r11c: 12 of 12, 13 of 13).
+    static const size_t few = [] {
+        const char* e = NJ_ENV("NJ_FI_FEW");   // 20: as before
+        return e ? (size_t) std::atoi(e) : (size_t) 8;
+    }();
+    const size_t asked = (uniq.size() + check - 1) / check;
+    cam_sure = fill && (uniq.size() >= 20 ? best_score * 2 >= asked : uniq.size() >= few && best_score == asked) && rot_close(cam, same, least) && dist3(moved, still) < kJump;
     static Free open;
     open.reset(G.list.size());
     constexpr uint32_t kLarge = 48;   // members; fewer are looked at one by one
@@ -1384,7 +1393,7 @@ void interp_new_frame(std::vector<GxOp>& frame, FrameRenderer* r, double parse_s
         s_phase.end(2);
         static const bool log = NJ_ENV("NJ_FI_LOG") != nullptr;
         if (log)
-            NJ_LOG << "[FI] draws=" << v.draws << " matched=" << v.matched << " turned=" << v.turned << " filled=" << v.filled << (v.cam_sure ? " camera" : " ?") << " deg=" << s_cam_deg << (v.ok() ? "" : " REFUSED") << " mixed=" << s_mtx.size() << '+'
+            NJ_LOG << "[FI] draws=" << v.draws << " matched=" << v.matched << " turned=" << v.turned << " filled=" << v.filled << (v.cam_sure ? " camera" : " ?") << " deg=" << s_cam_deg << " moved=" << s_cam_moved << " agree=" << s_cam_score * s_cam_check << '/' << s_cam_uniq << (v.ok() ? "" : " REFUSED") << " mixed=" << s_mtx.size() << '+'
                    << s_vtx.size() << " interface="
                    << std::count_if(s_info_b.begin(), s_info_b.end(), [](const DrawInfo& d) { return d.flat; })
                    << (v.flat_sure ? " moves" : " as drawn") << std::endl;

@@ -663,7 +663,7 @@ GLuint TexCache::prompt_texture(GuestCpu& ctx, const gx::TexUnit& stage, int whi
     uint8_t* px = (uint8_t*)std::calloc((size_t)W * H, 4);
     if (!px) return 0;
     if (!t.parts) {
-        if (!head) in::draw_prompt(button, k[0], px, W, 0, 0, t.w, t.h, (float)S);
+        if (!head) in::draw_prompt(button, k[0], px, W, H, 0, 0, t.w, t.h, (float)S);
     } else {   // the label of the game, read from its memory, with the buttons taken out
         std::vector<gx::Texel> src;
         gx::decode_tex(ctx.mmu, stage, gx::g_gxregs.tlut.mem, sizeof gx::g_gxregs.tlut.mem, src);
@@ -691,7 +691,7 @@ GLuint TexCache::prompt_texture(GuestCpu& ctx, const gx::TexUnit& stage, int whi
                 o[3] = (uint8_t)std::lround(wa);
             }
         for (int i = 0; i < n; ++i)
-            if (k[i].n) in::draw_prompt(t.part[i].button, k[i], px, W, t.part[i].x0, 0, t.part[i].x1 - t.part[i].x0 - 1, t.h, (float)S);
+            if (k[i].n) in::draw_prompt(t.part[i].button, k[i], px, W, H, t.part[i].x0, 0, t.part[i].x1 - t.part[i].x0 - 1, t.h, (float)S);
     }
     GLint prev_unit = GL_TEXTURE0;
     glGetIntegerv(GL_ACTIVE_TEXTURE, &prev_unit);

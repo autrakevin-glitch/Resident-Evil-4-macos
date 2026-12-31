@@ -129,7 +129,7 @@ struct Pt { float x, y; };
 
 struct Canvas {
     uint8_t* px;
-    int stride;
+    int stride, rows;
     float s;   // pixels per unit
 
     void blend(int x, int y, const Col& c, float cover) const {
@@ -142,8 +142,8 @@ struct Canvas {
         p[3] = (uint8_t)std::lround(oa * 255);
     }
     template <class F> void each(float x0, float y0, float x1, float y1, F f) const {
-        const int ax = std::max(0, (int)std::floor(x0 * s)), bx = std::min(stride - 1, (int)std::ceil(x1 * s));
-        for (int y = std::max(0, (int)std::floor(y0 * s)), by = (int)std::ceil(y1 * s); y < by; ++y)
+        const int ax = std::max(0, (int)std::floor(x0 * s)), bx = std::min(stride - 1, (int)std::ceil(x1 * s)), by = std::min(rows, (int)std::ceil(y1 * s));
+        for (int y = std::max(0, (int)std::floor(y0 * s)); y < by; ++y)
             for (int x = ax; x < bx; ++x) f(x, y, (x + 0.5f) / s, (y + 0.5f) / s);
     }
     static float box(float x, float y, float x0, float y0, float x1, float y1, float r) {   // distance to a rounded box, negative inside
@@ -423,8 +423,8 @@ void one(const Canvas& cv, int src, float x, float y, float w, float h) {
 
 }  // namespace
 
-void draw_prompt(int button, const PromptKeys& k, uint8_t* out, int stride, float x, float y, float w, float h, float scale) {
-    const Canvas cv{out, stride, scale};
+void draw_prompt(int button, const PromptKeys& k, uint8_t* out, int stride, int rows, float x, float y, float w, float h, float scale) {
+    const Canvas cv{out, stride, rows, scale};
     if (k.n == 1) one(cv, k.src[0], x, y, w, h);
     else if (k.n == 2) {
         const int a = k.src[0], b = k.src[1];

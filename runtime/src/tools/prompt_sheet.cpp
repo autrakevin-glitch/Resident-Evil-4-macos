@@ -23,7 +23,7 @@ int main(int argc, char** argv) {
     for (size_t i = 0; i < px.size(); i += 4) { px[i] = 70; px[i + 1] = 62; px[i + 2] = 50; px[i + 3] = 255; }
     auto put = [&](int col, int row, const Box& b, const PromptKeys& k) {
         std::vector<uint8_t> one((size_t)(b.w * S) * (size_t)(b.h * S) * 4);
-        draw_prompt(b.b, k, one.data(), (int)(b.w * S), 0, 0, b.w, b.h, (float)S);
+        draw_prompt(b.b, k, one.data(), (int)(b.w * S), (int)(b.h * S), 0, 0, b.w, b.h, (float)S);
         for (int y = 0; y < (int)(b.h * S); ++y)
             for (int x = 0; x < (int)(b.w * S); ++x) {
                 const uint8_t* s = &one[((size_t)y * (int)(b.w * S) + x) * 4];

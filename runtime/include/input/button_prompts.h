@@ -30,6 +30,6 @@ PromptKeys prompt_now(int button);
 bool prompts_are_keys();   // for the menus of the port: keys or buttons
 
 // Drawn by us, nothing is taken from anywhere: a picture of w x h units, `scale` pixels per unit, RGBA. Added over what `out` holds.
-void draw_prompt(int button, const PromptKeys& k, uint8_t* out, int stride_px, float x, float y, float w, float h, float scale);
+void draw_prompt(int button, const PromptKeys& k, uint8_t* out, int stride_px, int rows, float x, float y, float w, float h, float scale);
 
 }  // namespace nj::runtime::input

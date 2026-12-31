@@ -25,6 +25,7 @@
 // Le rendu repart de l'etat d'avant l'image (g_gxregs sauvegarde puis restaure) : redessiner B depuis l'etat
 // de sa propre fin donnait a ses premiers dessins les valeurs de ses derniers.
 // Le prix : une image de retard, comme toute interpolation.
+#include <ctime>
 #include "input/crosshair.h"
 #include "runtime/gx/frame_interp.h"
 #include "runtime/dev_tour.h"
@@ -1131,8 +1132,18 @@ namespace {
 // Where the preparation of a picture spent its time (the drawing itself is timed by the renderer).
 struct Phases {
     Clock::time_point at;
-    double ms[5];
-    void start() { at = Clock::now(); std::fill_n(ms, 5, 0.0); }
+    double ms[5], cpu;
+    // Time this thread really ran: what is missing from it was spent waiting, or set aside by the system.
+    static double ran() {
+#if defined(__APPLE__) || defined(__linux__)
+        timespec t{};
+        clock_gettime(CLOCK_THREAD_CPUTIME_ID, &t);
+        return t.tv_sec * 1000.0 + t.tv_nsec / 1.0e6;
+#else
+        return 0.0;
+#endif
+    }
+    void start() { at = Clock::now(); std::fill_n(ms, 5, 0.0); cpu = ran(); }
     void end(int k) {
         const Clock::time_point t = Clock::now();
         ms[k] += std::chrono::duration<double, std::milli>(t - at).count();
@@ -1144,10 +1155,10 @@ void phases_report() {
     static uint64_t n = 0, last = 0;
     ++n;
     const double prep = s_phase.ms[0] + s_phase.ms[1] + s_phase.ms[2] + s_phase.ms[3];
-    if (prep < least || (least >= 9 && last && n < last + 15)) return;
+    if ((prep < least && prep + s_phase.ms[4] < least + 6) || (least >= 9 && last && n < last + 15)) return;
     last = n;
     NJ_LOG << "[SLOWPREP] ms=" << prep << " restore=" << s_phase.ms[0] << " read=" << s_phase.ms[1] << " match=" << s_phase.ms[2] << " place=" << s_phase.ms[3]
-           << " draw=" << s_phase.ms[4] << " matrices=" << s_mtx.size() << " shapes=" << s_vtx.size() << " deg=" << s_cam_deg << std::endl;
+           << " draw=" << s_phase.ms[4] << " ran=" << Phases::ran() - s_phase.cpu << " matrices=" << s_mtx.size() << " shapes=" << s_vtx.size() << " deg=" << s_cam_deg << std::endl;
 }
 }  // namespace
 

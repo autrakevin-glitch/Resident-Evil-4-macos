@@ -51,6 +51,7 @@ const char *upper_case(const char *t) {
         else if (c == 0xC3 && d >= 0xA0 && d <= 0xBE && d != 0xB7) o[++i] = (char)(d - 0x20);                       // à..þ
         else if (c == 0xD0 && d >= 0xB0 && d <= 0xBF) o[++i] = (char)(d - 0x20);                                    // Cyrillic
         else if (c == 0xD1 && d >= 0x80 && d <= 0x8F) { o[i] = (char)0xD0; o[++i] = (char)(d + 0x20); }
+        else if (c == 0xD1 && d == 0x91) { o[i] = (char)0xD0; o[++i] = (char)0x81; }   // ё
         else if (c >= 0xC4 && c <= 0xC5 && d) {   // Latin extended A, in pairs: capital even up to U+0137 and from U+014A, odd between
             const unsigned u = (unsigned)(c & 0x1F) << 6 | (d & 0x3F);
             const bool odd = (u >= 0x139 && u <= 0x148) || u >= 0x179;

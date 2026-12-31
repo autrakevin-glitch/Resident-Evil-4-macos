@@ -1,4 +1,6 @@
 #include "host.h"
+#include "i18n.h"
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
@@ -58,7 +60,10 @@ std::string data_dir() {
 void begin_pick(int disc) {
     g_picked.clear();
     g_pick_state = 0;
-    std::string prompt = "Selecciona Disc " + std::to_string(disc) + " (.iso, .gcm o .rvz)";
+    char prompt_text[256];
+    std::snprintf(prompt_text, sizeof prompt_text, nj::runtime::i18n::tr("Choose Disc %d (.iso, .gcm or .rvz)"), disc);
+    std::string prompt = prompt_text;
+    std::replace_if(prompt.begin(), prompt.end(), [](char c) { return c == '\'' || c == '"' || c == '\\'; }, ' ');   // it goes inside a command
     std::string cmd =
         "osascript -e 'POSIX path of (choose file of type {\"iso\",\"gcm\",\"rvz\",\"public.data\"} "
         "with prompt \"" + prompt + "\")' 2>/dev/null";

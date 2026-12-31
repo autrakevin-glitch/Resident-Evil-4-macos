@@ -29,10 +29,8 @@ struct Lang {
 
 #include "i18n_data.inc"                // kKeys[], tables par langue, kLangs[], kLangCount
 
-// Texts added after the generated tables: English and Spanish by hand; the other languages show English.
-// kEvery: the few that every language has.
-struct Extra { const char *en, *es; };
-#include "i18n_extra.inc"               // kExtra[]
+// Texts added after the generated tables, by hand in every language.
+#include "i18n_extra.inc"               // kEvery[]
 
 int g_active = 0;                       // indice dans kLangs
 int g_epoch = 0, g_seen = 0;
@@ -95,12 +93,13 @@ static const char *find(const char *en) {
     const char *t = it == g_index.end() ? nullptr : kLangs[g_active].table[it->second];
     if (t && *t) return t;
     static_assert(kLangCount == 12);
-    for (const auto &x : kEvery)
-        if (!std::strcmp(x[0], en)) return x[g_active];
-    if (!std::strcmp(kLangs[g_active].code, "es"))
-        for (const Extra &x : kExtra)
-            if (!std::strcmp(x.en, en)) return x.es;
-    return en;
+    static const auto every = [] {
+        std::unordered_map<std::string_view, const char *const *> m;
+        for (const auto &x : kEvery) m.emplace(x[0], x);
+        return m;
+    }();
+    const auto e = every.find(std::string_view(en));
+    return e == every.end() ? en : e->second[g_active];
 }
 
 // {app} in a text is the name of the port (runtime/brand.h).
@@ -118,6 +117,12 @@ const char *tr(const char *en) {
 
 const char *code() { return kLangs[g_active].code; }
 Script script() { return kLangs[g_active].script; }
+void each_text(void (*f)(const char *, void *), void *data) {
+    if (const char *const *t = kLangs[g_active].table)
+        for (size_t i = 0; i < std::size(kKeys); ++i)
+            if (t[i]) f(t[i], data);
+    for (const auto &x : kEvery) f(x[g_active], data);
+}
 int count() { return kLangCount; }
 const char *code_at(int i) { return i >= 0 && i < kLangCount ? kLangs[i].code : "en"; }
 const char *native_name_at(int i) { return i >= 0 && i < kLangCount ? kLangs[i].native : ""; }

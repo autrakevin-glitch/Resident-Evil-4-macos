@@ -21,6 +21,7 @@ const char *tr(const char *en);
 // Langue active.
 const char *code();
 Script script();
+void each_text(void (*f)(const char *text, void *data), void *data);   // every text of the active language
 // Pour le selecteur du menu : nombre de langues, code et nom dans la langue elle-meme.
 int count();
 const char *code_at(int i);

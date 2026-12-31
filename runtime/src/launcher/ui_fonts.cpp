@@ -31,6 +31,11 @@ const Cjk *cjk_candidates(Script s, int &n) {
     static const Cjk ja[] = {{"/system/fonts/NotoSansCJK-Regular.ttc", 0}, {"/system/fonts/NotoSansJP-Regular.otf", 0}, {"/system/fonts/DroidSansFallback.ttf", 0}};
     static const Cjk ko[] = {{"/system/fonts/NotoSansCJK-Regular.ttc", 1}, {"/system/fonts/NotoSansKR-Regular.otf", 0}, {"/system/fonts/DroidSansFallback.ttf", 0}};
     static const Cjk zh[] = {{"/system/fonts/NotoSansCJK-Regular.ttc", 2}, {"/system/fonts/NotoSansSC-Regular.otf", 0}, {"/system/fonts/DroidSansFallback.ttf", 0}};
+#elif defined(__APPLE__)
+    // Those of macOS, read where the system keeps them.
+    static const Cjk ja[] = {{"/System/Library/Fonts/ヒラギノ角ゴシック W3.ttc", 0}, {"/System/Library/Fonts/Supplemental/Arial Unicode.ttf", 0}};
+    static const Cjk ko[] = {{"/System/Library/Fonts/AppleSDGothicNeo.ttc", 0}, {"/System/Library/Fonts/Supplemental/Arial Unicode.ttf", 0}};
+    static const Cjk zh[] = {{"/System/Library/Fonts/Hiragino Sans GB.ttc", 0}, {"/System/Library/Fonts/STHeiti Light.ttc", 1}, {"/System/Library/Fonts/Supplemental/Arial Unicode.ttf", 0}};
 #else
     static const Cjk ja[] = {{nullptr, 0}}, ko[] = {{nullptr, 0}}, zh[] = {{nullptr, 0}};
 #endif
@@ -52,6 +57,19 @@ const Cjk *find_cjk(Script s) {
 // active, sinon ils sortent en « ? ». Les plages vivent jusqu'a la construction de l'atlas (premiere image) : statiques.
 ImVector<ImWchar> g_names_all, g_names_cjk[3];   // tous les noms (police latine) ; noms ja / ko / zh (police CJK de chacun)
 bool g_names_built = false;
+#if defined(__APPLE__)
+// Only the characters that the texts of the active language use: thousands at the size of a Retina screen would make a huge picture.
+const ImWchar *used_glyphs(const ImWchar *base) {
+    static ImVector<ImWchar> ranges;   // read when the picture of the letters is made
+    if (ranges.empty()) {
+        ImFontGlyphRangesBuilder b;
+        b.AddRanges(base);
+        nj::runtime::i18n::each_text([](const char *t, void *to) { static_cast<ImFontGlyphRangesBuilder *>(to)->AddText(t); }, &b);
+        b.BuildRanges(&ranges);
+    }
+    return ranges.Data;
+}
+#endif
 
 void build_name_ranges() {
     if (g_names_built) return;
@@ -94,9 +112,14 @@ ImFont *add_font(ImGuiIO &io, const char *latin_path, float px, int index) {
             ImFontConfig cfg;
             cfg.MergeMode = true;
             cfg.FontNo = c->index;
+#if defined(__APPLE__)
+            static const ImWchar kBase[] = {0x3000, 0x30FF, 0xFF00, 0xFFEF, 0};   // punctuation, kana, full-width forms
+            const ImWchar *r = used_glyphs(kBase);
+#else
             const ImWchar *r = s == Script::kJapanese ? io.Fonts->GetGlyphRangesJapanese()
                                : s == Script::kKorean ? io.Fonts->GetGlyphRangesKorean()
                                                       : io.Fonts->GetGlyphRangesChineseSimplifiedCommon();
+#endif
             io.Fonts->AddFontFromFileTTF(c->path, px, &cfg, r);
         }
     }

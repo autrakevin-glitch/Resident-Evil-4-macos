@@ -444,6 +444,12 @@ void init_imgui(SDL_Window *window) {
     nj::runtime::ui::add_font(io, "C:/Windows/Fonts/segoeui.ttf", px);
 #elif defined(__ANDROID__)
     nj::runtime::ui::add_font(io, "/system/fonts/Roboto-Regular.ttf", px);
+#elif defined(__APPLE__)
+    {   // The letters that come with ImGui stop at western Europe.
+        const std::string_view code = nj::runtime::i18n::code();
+        const std::string_view western[] = {"en", "fr", "pt", "es", "de", "it"};
+        if (std::find(std::begin(western), std::end(western), code) == std::end(western)) nj::runtime::ui::add_font(io, "/System/Library/Fonts/Menlo.ttc", px);
+    }
 #endif
     {   // serif du menu style RE4 (le jeu a des titres a empattements) : latin et cyrillique seulement
         const auto sc = nj::runtime::i18n::script();
@@ -560,7 +566,7 @@ std::string region_name(const std::string &g) {
 }
 
 std::string save_label(const nj::saves::File &f) {
-    if (f.name == "bh4_system") return "System file";
+    if (f.name == "bh4_system") return TXT("System file");
     if (f.name.rfind("bh4_data", 0) == 0 && f.name.size() >= 10) {
         char b[16];
         std::snprintf(b, sizeof b, "FILE %02d", std::atoi(f.name.c_str() + 8) + 1);

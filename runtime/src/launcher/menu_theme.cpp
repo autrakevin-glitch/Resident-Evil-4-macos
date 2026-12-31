@@ -1,4 +1,4 @@
-#include "menu_theme.h"
+#include "menu_draw.h"
 
 #include <algorithm>
 #include <cmath>
@@ -62,7 +62,7 @@ const char *upper_case(const char *t) {
 }
 
 // ---- keys at the foot of the menu -------------------------------------------------------------------------------------------
-namespace {
+namespace ink {
 
 ImU32 mix(ImU32 a, ImU32 b, float t) {
     const ImVec4 x = ImGui::ColorConvertU32ToFloat4(a), y = ImGui::ColorConvertU32ToFloat4(b);
@@ -75,18 +75,25 @@ void triangle(ImDrawList *dl, ImVec2 c, float r, char way, ImU32 col) {
     dl->AddTriangleFilled(ImVec2(c.x + x * r, c.y + y * r), ImVec2(c.x - x * r * 0.6f - y * r, c.y - y * r * 0.6f + x * r), ImVec2(c.x - x * r * 0.6f + y * r, c.y - y * r * 0.6f - x * r), col);
 }
 
-}  // namespace
+}  // namespace ink
+using namespace ink;
 
-void footer(const Pen &p, const Skin &sk, float x, float y, bool keys) {
-    static const FootItem kItems[] = {{{"^", "v"}, 0, "Navigate"}, {{"<", ">"}, -1, "Change"}, {{"ENTER", nullptr}, 1, "Select"}, {{"ESC", nullptr}, 2, "Back"}};
+void footer(const Pen &p, const Skin &sk, float x, float y, bool keys, Foot what) {
+    static const FootItem kList[] = {{{"^", "v"}, 0, "Navigate"}, {{"<", ">"}, -1, "Change"}, {{"ENTER"}, 1, "Select"}, {{"Q", "E"}, 3, "Section"}, {{"ESC"}, 2, "Back"}};
+    static const FootItem kClassic[] = {{{"^", "v"}, 0, "Navigate"}, {{"<", ">"}, -1, "Change"}, {{"ENTER"}, 1, "Select"}, {{"ESC"}, 2, "Back"}};
+    static const FootItem kGrid[] = {{{"<", "^", "v", ">"}, 0, "Navigate"}, {{"ENTER"}, 1, "Select"}, {{"Q", "E"}, 3, "Section"}, {{"ESC"}, 2, "Back"}};
+    static const FootItem kHeld[] = {{{"<", ">"}, 0, "Change"}, {{"ENTER"}, 1, "Done"}, {{"ESC"}, 2, "Back"}};
+    const std::pair<const FootItem *, size_t> sets[] = {{kList, std::size(kList)}, {kClassic, std::size(kClassic)}, {kGrid, std::size(kGrid)}, {kHeld, std::size(kHeld)}};
+    const auto [items, count] = sets[(size_t)what];
     const float h = 11.0f * p.dp, px = 8.0f * p.dp, g = 3.0f * p.dp;
-    for (const FootItem &it : kItems) {
+    for (size_t n = 0; n < count; ++n) {
+        const FootItem &it = items[n];
         if (keys) {
             for (const char *k : it.keys) {
                 if (!k) continue;
-                const bool arrow = !std::isalpha((unsigned char)k[0]) || k[1] == 0;
-                const char *t = arrow ? k : p.tr(k);
-                const float w = arrow ? h : p.width(p.f.text, t, px * 0.86f) + 7.0f * p.dp;
+                const bool arrow = std::strchr("<>^v", k[0]) != nullptr;
+                const char *t = arrow || !k[1] ? k : p.tr(k);
+                const float w = !k[1] ? h : p.width(p.f.text, t, px * 0.86f) + 7.0f * p.dp;
                 p.dl->AddRect(ImVec2(x, y), ImVec2(x + w, y + h), p.c.dim, 2.0f * p.dp, 0, 0.6f * p.dp);
                 if (arrow) triangle(p.dl, ImVec2(x + w * 0.5f, y + h * 0.5f), 2.4f * p.dp, k[0], p.c.text);
                 else p.fit(p.f.text, px * 0.86f, {x, y, x + w, y + h}, p.c.text, t, 2);
@@ -94,12 +101,12 @@ void footer(const Pen &p, const Skin &sk, float x, float y, bool keys) {
             }
         } else {
             if (it.pad < 0) continue;   // the stick does both
-            const Skin::Tex &tex = it.pad == 0 ? sk.g_stick : it.pad == 1 ? sk.g_a : sk.g_b;
+            const Skin::Tex &tex = it.pad == 0 ? sk.g_stick : it.pad == 1 ? sk.g_a : it.pad == 2 ? sk.g_b : sk.g_lr;
             const ImVec2 c(x + h * 0.5f, y + h * 0.5f);
             if (tex.id) p.dl->AddImage(tex.id, ImVec2(x, y), ImVec2(x + h, y + h));
             else {
                 p.dl->AddCircle(c, h * 0.5f, p.c.dim, 0, 0.8f * p.dp);
-                p.fit(p.f.text, px * 0.86f, {x, y, x + h, y + h}, p.c.text, it.pad == 0 ? "+" : it.pad == 1 ? "A" : "B", 2);
+                p.fit(p.f.text, px * 0.86f, {x, y, x + h, y + h}, p.c.text, it.pad == 0 ? "+" : it.pad == 1 ? "A" : it.pad == 2 ? "B" : "LR", 2);
             }
             x += h + g;
         }
@@ -156,6 +163,10 @@ void branch(ImDrawList *dl, Dice &d, ImVec2 a, float ang, float len, float wide,
     }
 }
 
+}  // namespace
+
+namespace ink {
+
 // A bare forest in the fog, layer by layer from the back. `far` is the colour of the fog, `near` the one of the closest trunks.
 void forest(ImDrawList *dl, ImVec2 size, float t, ImU32 sky, ImU32 far, ImU32 near) {
     const float W = size.x, H = size.y;
@@ -199,7 +210,7 @@ void forest(ImDrawList *dl, ImVec2 size, float t, ImU32 sky, ImU32 far, ImU32 ne
 // The game behind the menu, out of focus: the same picture many times, a little apart. Only drawn while the menu is open.
 void blurred(ImDrawList *dl, ImVec2 size, const Skin::Tex &shot, float radius, ImU32 without) {
     if (!shot.id) { dl->AddRectFilled(ImVec2(0, 0), size, without); return; }
-    constexpr int n = 20;
+    constexpr int n = 36;
     for (int i = 0; i < n; ++i) {
         const float a = i * 2.39996f, r = radius * std::sqrt((i + 0.5f) / n), u = std::cos(a) * r / size.x, v = std::sin(a) * r / size.y;
         dl->AddImage(shot.id, ImVec2(0, 0), size, ImVec2(u, 1.0f + v), ImVec2(1.0f + u, v), IM_COL32(255, 255, 255, 255 / (i + 1)));
@@ -209,8 +220,19 @@ void blurred(ImDrawList *dl, ImVec2 size, const Skin::Tex &shot, float radius, I
 // Fonts of macOS, read where the system keeps them: none is delivered with the port.
 ImFont *system_font(ImGuiIO &io, const char *file, int index, float px) {
     const std::string path = std::string("/System/Library/Fonts/") + file;
-    return nj::runtime::ui::add_font(io, path.c_str(), px, index);
+    ImFont *f = nj::runtime::ui::add_font(io, path.c_str(), px, index);
+    if (f && !std::strstr(file, "Avenir")) {   // the letters it does not have (Cyrillic, some accents)
+        ImFontConfig more;
+        more.MergeMode = true;
+        more.FontNo = 5;
+        io.Fonts->AddFontFromFileTTF("/System/Library/Fonts/Avenir Next.ttc", px, &more);
+    }
+    return f;
 }
+
+}  // namespace ink
+
+namespace {
 
 // ---- Modern ---------------------------------------------------------------------------------------------------------------
 class Modern final : public Theme {
@@ -318,7 +340,7 @@ private:
 
 const Modern g_modern;
 struct Entry { const char *id, *name; const Theme *theme; };
-const Entry kStyles[] = {{"modern", "Modern", &g_modern}, {"classic", "Classic", nullptr}};
+const Entry kStyles[] = {{"modern", "Modern", &g_modern}, {"briefcase", "Briefcase", &kBriefcase}, {"casefile", "Case file", &kCaseFile}, {"gothic", "Gothic", &kGothic}, {"glass", "Glass", &kGlass}, {"classic", "Classic", nullptr}};
 
 }  // namespace
 

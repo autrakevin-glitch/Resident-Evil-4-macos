@@ -1122,8 +1122,8 @@ void dress(rm::Skin &sk, const rm::Theme *look) {
     }
     const rm::Palette c = look->palette();
     sk.font = g_fonts[g_menu_style].text;
-    sk.bg_col = IM_COL32(12, 13, 14, 255); sk.panel_col = IM_COL32(24, 26, 27, 255); sk.panel_hi = IM_COL32(52, 55, 56, 255);
-    sk.line = IM_COL32(84, 88, 88, 255); sk.cream = c.text; sk.cream_hi = c.on; sk.dim_text = sk.dim = c.dim; sk.red = sk.title = c.accent; sk.off = c.off;
+    sk.bg_col = c.panel; sk.panel_col = c.panel; sk.panel_hi = c.panel_hi;
+    sk.line = c.edge; sk.cream = c.text; sk.cream_hi = c.on; sk.dim_text = sk.dim = c.dim; sk.red = sk.title = c.accent; sk.off = c.off;
 }
 
 rm::Category credits_page() {

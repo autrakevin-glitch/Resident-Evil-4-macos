@@ -925,7 +925,7 @@ bool draw(std::vector<Category> &cats, State &st, const Skin &sk, Translate tr, 
     if (sk.touch) hint_bar(c, pos, size, dp, true);
     else {
         const Pen pen{dl, {c.font, c.font, c.font}, {sk.cream, sk.cream_hi, sk.dim_text, sk.off, sk.red, sk.line, sk.red}, tr, size, dp, 0.0f};
-        footer(pen, sk, pos.x + 14.0f * dp, pos.y + size.y - 28.0f * dp, sk.keys);
+        footer(pen, sk, pos.x + 14.0f * dp, pos.y + size.y - 28.0f * dp, sk.keys, Foot::Classic);
     }
     return changed;
 }

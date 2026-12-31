@@ -38,7 +38,7 @@ nj_module(hle aim_raise ax case_models char_select crosshair fallback_cpu gx hd_
 nj_module(native native_core disc_extract)
 nj_module(hle/gx chunk_adapter efb_peek fifo_parser fifo_record frame_interp gx_direct renderer_gl shader_key tev_shader_gen tex_decode)
 nj_module(hw hw_ai hw_all hw_cp hw_di hw_dsp hw_exi hw_pe hw_pi hw_si hw_vi io_bus)
-nj_module(launcher crosshair_notice crosshair_view disc discord_auth host i18n keys_page launcher launcher_fx menu_panes menu_theme previews rmenu settings_menu ui_fonts ui_skin)
+nj_module(launcher crosshair_notice crosshair_view disc discord_auth host i18n keys_page launcher launcher_fx menu_briefcase menu_panes menu_styles menu_theme previews rmenu settings_menu ui_fonts ui_skin)
 # Brouillage : la connexion Discord est compilee a part par Polaris (plus bas), comme le traducteur.
 if(NJ_OBFUSCATION)
     list(REMOVE_ITEM NJ_SOURCES src/launcher/discord_auth.cpp)

@@ -260,6 +260,10 @@ void load_fonts(float px) {
 
 void centered_text(ImFont *font, ImU32 col, const char *text, float wrap) {
     text = nj::runtime::i18n::tr(text);
+    if (g_look) {
+        const nj::rmenu::Palette c = g_look->palette();
+        col = col == kText ? c.on == c.accent ? c.text : c.on : col == kMuted ? c.dim : c.warn;
+    }
     ImGui::PushFont(font);
     ImGui::PushStyleColor(ImGuiCol_Text, col);
     const float avail = g_look ? g_side.w() : ImGui::GetContentRegionAvail().x;
@@ -293,7 +297,7 @@ bool big_button(const char *label, ImU32 col, ImU32 hover, float width) {
         const bool hit = ImGui::InvisibleButton(label, ImVec2(w, h)), over = ImGui::IsItemHovered();
         const nj::rmenu::Pen p = look_pen(ImGui::GetIO().DisplaySize, 0.0f);
         const nj::rmenu::Box b{a.x, a.y, a.x + w, a.y + h};
-        p.dl->AddRectFilled(a, ImVec2(b.x1, b.y1), IM_COL32(8, 9, 10, 190));
+        p.dl->AddRectFilled(a, ImVec2(b.x1, b.y1), (p.c.panel & 0x00FFFFFFu) | 0xC8000000u);
         g_look->row(p, b, over, over);
         p.dl->AddRectFilled(a, ImVec2(b.x0 + 1.5f * p.dp, b.y1), over ? p.c.accent : p.c.line);
         p.fit(g_body, ImGui::GetFontSize(), {b.x0 + 9.0f * p.dp, b.y0, b.x1 - 9.0f * p.dp, b.y1}, over ? p.c.on : p.c.text, label);

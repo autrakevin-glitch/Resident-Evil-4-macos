@@ -20,6 +20,7 @@ struct Fonts { ImFont *title = nullptr, *text = nullptr, *strong = nullptr; };
 
 struct Palette {
     ImU32 text, on, dim, off, accent, line, warn;   // on: what is chosen; off: not available now
+    ImU32 panel = IM_COL32(24, 26, 27, 255), panel_hi = IM_COL32(52, 55, 56, 255), edge = IM_COL32(84, 88, 88, 255);   // boxes of the keys, questions
 };
 
 struct Pen {
@@ -30,6 +31,7 @@ struct Pen {
     ImVec2 size;
     float dp;     // a 450th of the height
     float t;      // seconds
+    float open = 1.0f;   // 0 shut .. 1 open (Layout::shut)
     float width(ImFont *font, const char *s, float px) const { return font->CalcTextSizeA(px, 1e9f, 0.0f, s).x; }
     // Never cut off: smaller first, then on two lines. align: 0 left, 1 right, 2 centre. Centred on the height of the box.
     void fit(ImFont *font, float px, const Box &b, ImU32 col, const char *s, int align = 0) const;
@@ -40,6 +42,7 @@ struct Pen {
 struct Layout {
     std::vector<Box> section;
     bool tabs = false;          // the sections are above the settings: down goes into them
+    bool shut = false;          // the settings are only seen once a section is chosen
     Box rows, hint, preview;
     float row_h = 0;
     float foot_x = 0, foot_y = 0;
@@ -64,7 +67,13 @@ public:
     virtual void frame(const Pen &p, const Layout &l, const char *title, const char *section) const = 0;
     virtual void section(const Pen &p, const Box &b, int i, const char *label, bool open, bool focus, bool hover) const = 0;
     virtual void row(const Pen &p, const Box &b, bool chosen, bool hover) const = 0;
+    virtual void label(const Pen &p, const Box &b, float px, ImU32 col, const char *text, bool /*value*/) const { p.fit(p.f.text, px, b, col, text); }   // value: something comes at its right
     virtual void heading(const Pen &p, const Box &b, const char *text) const = 0;
+    // Where each setting goes, from the corner of Layout::rows; false: one under the other. The ones much taller than row_h are objects:
+    // name on top, value at the bottom, picture() between them, and the arrows move from one to the next.
+    virtual bool arrange(const Layout &, const std::vector<Option> &, std::vector<Box> &) const { return false; }
+    virtual void picture(const Pen &, const Box &, const Option &, bool /*chosen*/) const {}
+    virtual void over(const Pen &, const Layout &) const {}                  // after the settings
     // Value at the right of a row. `names` are already translated.
     virtual void choice(const Pen &p, const Box &b, const std::vector<const char *> &names, int now, bool toggle, bool chosen, bool enabled, std::vector<Hit> &hits) const;
     virtual void slider(const Pen &p, const Box &b, float f, int value, bool chosen, bool enabled, Box &track) const;
@@ -81,8 +90,9 @@ const Theme *theme(int style);                  // nullptr: Classic
 Fonts theme_fonts(ImGuiIO &io, int style, float px);
 const char *upper_case(const char *t);          // with accents; the last 16 results stay valid
 
-struct FootItem { const char *keys[2]; int pad; const char *text; };   // keys: name of the key, or "<" ">" "^" "v"; pad: 0 stick, 1 A, 2 B, 3 L/R
-void footer(const Pen &p, const Skin &sk, float x, float y, bool keys);
+enum class Foot { List, Classic, Grid, Held };
+struct FootItem { const char *keys[4]; int pad; const char *text; };   // keys: name of the key, or "<" ">" "^" "v"; pad: 0 stick, 1 A, 2 B, 3 L/R
+void footer(const Pen &p, const Skin &sk, float x, float y, bool keys, Foot what);
 bool draw_panes(std::vector<Category> &sections, State &st, const Theme &th, const Fonts &f, const Skin &sk, Translate tr, ImVec2 size, float dp, bool keys, bool &quit);
 
 }  // namespace nj::rmenu

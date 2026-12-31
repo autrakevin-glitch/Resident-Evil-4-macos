@@ -113,6 +113,9 @@ struct State {
     int category = 0;
     int page = -1;                       // -1 : liste des categories ; sinon la categorie ouverte
     int seen_row = -1;                   // derniere ligne dont on a verifie la visibilite
+    bool held = false;                   // menu_panes.cpp: left and right change this value instead of moving
+    bool shut_once = false;
+    float open = 0.0f;                   // menu_panes.cpp: 0 shut .. 1 open, for the looks that open
     int row = 0;                         // ligne selectionnee (navigation manette / clavier)
     int cell = 0;                        // Keys: selected cell of the row
     float scroll = 0.0f, velocity = 0.0f;   // defilement avec inertie

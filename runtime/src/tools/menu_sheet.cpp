@@ -1,10 +1,11 @@
 // MenuSheet <folder> <width> <height> [style [lang [keys]]]: pictures of the menu, of the shaders screen and of the start screen, in a window that never shows.
-// keys: d u l r e(nter) x(esc) q(previous section) n(ext section), and f to take a picture; the menu is drawn a few times after each.
+// keys: d u l r e(nter) x(esc) q(previous section) n(ext section), w(ait), and f to take a picture; the same on a pad: D U L R A B Q N; the menu is drawn a few times after each.
 #define SDL_MAIN_HANDLED
 #include <SDL.h>
 
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <string>
 #include <vector>
 
@@ -34,6 +35,8 @@ static void picture(const std::string &path, int w, int h, bool shown) {
     std::printf("%s gl 0x%x\n", path.c_str(), (unsigned)glGetError());
 }
 
+static const char kPad[] = "DULRABQN";   // d-pad, A, B, L1, R1
+
 int main(int argc, char **argv) {
     if (argc < 4) return 1;
     const std::string dir = argv[1], lang = argc > 5 ? argv[5] : "en", keys = argc > 6 ? argv[6] : "f";
@@ -60,6 +63,10 @@ int main(int argc, char **argv) {
         }
         glDisable(GL_SCISSOR_TEST);
     };
+    // a pad that does not exist, for the capital letters
+    SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1");   // a hidden window never has the focus
+    SDL_InitSubSystem(SDL_INIT_GAMECONTROLLER);
+    SDL_Joystick *pad = SDL_JoystickOpen(SDL_JoystickAttachVirtual(SDL_JOYSTICK_TYPE_GAMECONTROLLER, SDL_CONTROLLER_AXIS_MAX, SDL_CONTROLLER_BUTTON_MAX, 0));
     clear();
     gfx::shaders_frame(win, 212, 431);
     picture(dir + "/shaders.bmp", w, h, false);
@@ -69,6 +76,18 @@ int main(int argc, char **argv) {
     int shot = 0;
     for (const char k : keys) {
         if (k == 'f') { picture(dir + "/menu" + std::to_string(shot++) + ".bmp", w, h, false); continue; }
+        if (k == 'w') { frames(25); continue; }
+        if (const char *at = std::strchr(kPad, k); pad && at) {
+            static const int kButtons[] = {SDL_CONTROLLER_BUTTON_DPAD_DOWN, SDL_CONTROLLER_BUTTON_DPAD_UP, SDL_CONTROLLER_BUTTON_DPAD_LEFT, SDL_CONTROLLER_BUTTON_DPAD_RIGHT, SDL_CONTROLLER_BUTTON_A,
+                                           SDL_CONTROLLER_BUTTON_B, SDL_CONTROLLER_BUTTON_LEFTSHOULDER, SDL_CONTROLLER_BUTTON_RIGHTSHOULDER};
+            for (int down : {1, 0}) {
+                SDL_JoystickSetVirtualButton(pad, kButtons[at - kPad], (Uint8)down);
+                SDL_Event e;
+                while (SDL_PollEvent(&e)) if (e.type >= SDL_JOYAXISMOTION && e.type <= SDL_CONTROLLERSENSORUPDATE) gfx::menu_event(&e);
+                frames(3);
+            }
+            continue;
+        }
         const SDL_Scancode sc = k == 'd' ? SDL_SCANCODE_DOWN : k == 'u' ? SDL_SCANCODE_UP : k == 'l' ? SDL_SCANCODE_LEFT : k == 'r' ? SDL_SCANCODE_RIGHT
                                 : k == 'e' ? SDL_SCANCODE_RETURN : k == 'x' ? SDL_SCANCODE_ESCAPE : k == 'q' ? SDL_SCANCODE_PAGEUP : SDL_SCANCODE_PAGEDOWN;
         SDL_Event e{};

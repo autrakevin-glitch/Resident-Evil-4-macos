@@ -41,7 +41,7 @@ This counts goals, not the effort each one takes.
 - [x] HD texture packs made for Dolphin, installed from the F10 menu
 
 ### To do
-- [ ] Keyboard/mouse button icons
+- [x] Keyboard/mouse button icons
 - [ ] Fix frame drops in crowded areas
 - [ ] Test the guide on a brand-new Mac
 - [ ] Test a full playthrough
@@ -49,6 +49,8 @@ This counts goals, not the effort each one takes.
 ## Controls
 
 Default keys. Each action takes up to two keys, mouse buttons or wheel notches; change them in **F10 > Keyboard and mouse**, which also has the mouse speed. They are saved in `input.ini`.
+
+The prompts of the game show your own keys (**F10 > Controls > Button prompts**): **Automatic** follows the last device you used, **Keyboard and mouse** and **GameCube** always show the same. The keys are drawn by Nightjar. The pages of the game's own manual still show the GameCube pad, because the pad is part of their picture.
 
 | Action | Keys |
 |---|---|

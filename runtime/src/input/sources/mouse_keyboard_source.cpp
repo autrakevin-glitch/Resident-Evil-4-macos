@@ -234,16 +234,19 @@ void KbmSource::poll(PadState pads[4]) {
     if (NJ_ENV("NJ_PROMPTFORCE")) re4_test_prompts();
     // NJ_PROMPTSHOT=1 (tests): a picture of the first times each prompt is on the screen (shots/p<prompt>-<n>.bmp).
     if (NJ_ENV("NJ_PROMPTSHOT")) {
-        static int last = 0, taken[32] = {};
-        static uint32_t since = 0;
+        static int taken = 0;
+        static uint32_t since = 0, seen = 0;
         const Re4Context c = re4_context_read();
-        const int p = c.valid ? c.prompt & 31 : 0;
-        if (p != last) { last = p; since = SDL_GetTicks(); }
-        if (p && since && SDL_GetTicks() - since > 250 && taken[p] < 4) {
-            char name[64];
-            std::snprintf(name, sizeof name, "shots/p%d-%d.bmp", p, taken[p]++);
-            nj::runtime::metal_native::request_shot(name);
-            since = 0;
+        const uint32_t t = SDL_GetTicks();
+        if (c.valid && c.prompt) {
+            if (t - seen > 400) since = t;
+            seen = t;
+            if (since && t - since > 200 && taken < 40) {
+                char name[64];
+                std::snprintf(name, sizeof name, "shots/p%02d-%d.bmp", taken++, c.prompt & 31);
+                nj::runtime::metal_native::request_shot(name);
+                since = 0;
+            }
         }
     }
     // NJ_SHAKETEST=1 (tests): each time somebody grabs Leon, another way of shaking him off, and how long it takes.

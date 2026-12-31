@@ -21,6 +21,7 @@
 #include <string>
 #include <thread>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 #include <SDL.h>
@@ -1254,9 +1255,23 @@ bool wait_for_shaders(HostLoop &L) {
     while (SDL_PeepEvents(&e, 1, SDL_GETEVENT, SDL_MOUSEBUTTONDOWN, SDL_MOUSEBUTTONDOWN) > 0) skip |= shown;
     while (SDL_PeepEvents(&e, 1, SDL_GETEVENT, SDL_CONTROLLERBUTTONDOWN, SDL_CONTROLLERBUTTONDOWN) > 0) skip |= shown;
     if (!shown) {   // a flash of half a second would only disturb
+      rt::metal_native::prepare_progress(done, total);   // the first events of a window can take a third of a second
+      if (done >= total) break;
       const double t = ms();
       shown = t > 300 && (done == first || t * (total - done) / (done - first) > 500);
     }
+#ifdef NJ_DEVTOOLS
+    // Tests: NJ_SCREEN_SHOT=<file> takes a picture of this screen at a third of the way, NJ_SCREEN_SKIP=<ms> presses Space.
+    static const char *picture = NJ_ENV("NJ_SCREEN_SHOT"), *press = NJ_ENV("NJ_SCREEN_SKIP");
+    if (shown && picture && done > total / 3) rt::metal_native::request_shot(std::exchange(picture, nullptr));
+    if (shown && press && ms() > std::atof(press)) {
+      press = nullptr;
+      SDL_Event k{};
+      k.type = SDL_KEYDOWN;
+      k.key.keysym.sym = SDLK_SPACE;
+      SDL_PushEvent(&k);
+    }
+#endif
     if (shown && rt::metal_native::begin(0, 0, 0)) {
       gfx::shaders_frame(L.hv.window, done, total);
       rt::metal_native::present();

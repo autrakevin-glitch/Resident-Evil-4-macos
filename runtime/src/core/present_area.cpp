@@ -45,7 +45,7 @@ bool build() {
 #ifdef NJ_GLES
     const char *head = "#version 300 es\nprecision highp float;\nprecision highp int;\n"_g;
 #else
-    const char *head = nj::angle::on ? "#version 300 es\nprecision highp float;\nprecision highp int;\n"_g : "#version 330 core\n"_g;
+    const char *head = "#version 330 core\n"_g;
 #endif
     // Triangle couvrant la zone de destination (glViewport), coordonnee 0..1 dans uv.
     static const char *vs_body =

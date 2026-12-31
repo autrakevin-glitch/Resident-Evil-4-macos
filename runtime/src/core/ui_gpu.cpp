@@ -66,8 +66,7 @@ void imgui_init(SDL_Window *window) {
 #ifdef NJ_GLES
   ImGui_ImplOpenGL3_Init("#version 300 es"_g);
 #else
-  if (nj::angle::on) ImGui_ImplOpenGL3_Init("#version 300 es"_g);
-  else ImGui_ImplOpenGL3_Init("#version 150"_g);
+  ImGui_ImplOpenGL3_Init("#version 150"_g);
 #endif
 }
 

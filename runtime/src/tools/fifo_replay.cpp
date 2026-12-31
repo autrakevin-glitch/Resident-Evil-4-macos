@@ -249,11 +249,8 @@ static void replay_prof_stop() {}
 
 // Fenetre cachee et contexte OpenGL 3.2 core (RGBA 8 bits, profondeur 24, gabarit 8) : le
 // rejoueur n'affiche rien, il ecrit des images. nullptr en cas d'echec (message ecrit).
-// NJ_GRAPHICS chooses the renderer as in the game: opengl, metal (OpenGL ES through ANGLE), metal-native (no GL at all).
+// NJ_GRAPHICS chooses the renderer as in the game: opengl, metal-native or metal4 (no GL at all).
 static SDL_Window *open_hidden_gl(SDL_GLContext &ctx) {
-  const bool angle = nj::runtime::gl_backend_want_metal();
-  if (angle && !nj::runtime::gl_backend_prepare_metal())
-    return nullptr;
   if (SDL_Init(SDL_INIT_VIDEO) < 0) {
     std::cerr << "SDL : " << SDL_GetError() << "\n";
     return nullptr;
@@ -265,10 +262,6 @@ static SDL_Window *open_hidden_gl(SDL_GLContext &ctx) {
       {SDL_GL_DEPTH_SIZE, 24}, {SDL_GL_STENCIL_SIZE, 8}};
   for (const auto &[attr, value] : kAttrs)
     SDL_GL_SetAttribute(attr, value);
-  if (angle) {
-    SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_ES);
-    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 0);
-  }
   SDL_Window *w = SDL_CreateWindow("FifoReplay", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, 640, 480,
                                    SDL_WINDOW_OPENGL | SDL_WINDOW_HIDDEN);
   ctx = w ? SDL_GL_CreateContext(w) : nullptr;
@@ -276,7 +269,7 @@ static SDL_Window *open_hidden_gl(SDL_GLContext &ctx) {
     std::cerr << "fenetre GL : " << SDL_GetError() << "\n";
     return nullptr;
   }
-  if (!nj::runtime::gl_backend_load(angle)) {
+  if (!gladLoadGLLoader((GLADloadproc)SDL_GL_GetProcAddress)) {
     std::cerr << "chargeur GL (glad) en echec\n";
     return nullptr;
   }
@@ -295,21 +288,13 @@ static Efb make_efb(int S) {
   glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
   for (GLenum f : {GL_TEXTURE_MIN_FILTER, GL_TEXTURE_MAG_FILTER})
     glTexParameteri(GL_TEXTURE_2D, f, GL_LINEAR);
-  if (nj::angle::on) {   // as host_video.cpp does: the renderer reads the depth from a texture
-    nj::angle::efb_depth_tex = e.depth = nj_new_tex();
-    nj_tex2d(e.depth);
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH_COMPONENT24, w, h, 0, GL_DEPTH_COMPONENT, GL_UNSIGNED_INT, nullptr);
-    nj_tex_filter(GL_NEAREST);
-  } else {
-    glGenRenderbuffers(1, &e.depth);
-    glBindRenderbuffer(GL_RENDERBUFFER, e.depth);
-    glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH_COMPONENT24, w, h);
-  }
+  glGenRenderbuffers(1, &e.depth);
+  glBindRenderbuffer(GL_RENDERBUFFER, e.depth);
+  glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH_COMPONENT24, w, h);
   glGenFramebuffers(1, &e.fbo);
   glBindFramebuffer(GL_FRAMEBUFFER, e.fbo);
   glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, e.color, 0);
-  if (nj::angle::on) glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D, e.depth, 0);
-  else glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, e.depth);
+  glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, e.depth);
   if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {
     std::cerr << "EFB incomplet\n";
     e.fbo = 0;

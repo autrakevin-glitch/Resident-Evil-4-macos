@@ -2,7 +2,7 @@
 
 Status: playable, still being tested. Chosen in F10 > Display > Graphics API (`graphics_api = "metal-native"`) or with
 `NJ_GRAPHICS=metal-native`, which wins over the setting. OpenGL stays the default and is used if this one cannot start;
-Metal through ANGLE stays as it is.
+the older way, OpenGL translated to Metal by ANGLE, was removed on 31/12/2026 (a saved `metal` now means this one).
 
 Base: Metal 3 (every Apple silicon Mac). Metal 4 (macOS 26 or later) is optional, checked at run time.
 
@@ -65,7 +65,7 @@ changed are written again.
 
 1. Compile on other threads. The host loop waits for a pipeline up to 8 ms per picture, without that limit while a room loads
    (as OpenGL does) or when four or more are missing at once; what is still not ready is skipped.
-2. Remember every pipeline met in `metal_pipelines.bin`, next to `metal_programs.bin` (ANGLE's list).
+2. Remember every pipeline met in `metal_pipelines.bin`.
 3. A second list comes with the port, inside the program: `metal_effects.zst`, 1,209 pipelines of 582 programs in 15 KB, made by
    `tools/make_effects_list.py` from recordings, from games played and from a visit of 112 of the 127 rooms without a window. It only holds
    the text that `tev_shader_gen.cpp` writes and how to blend. After a change of the generator it must be made again: until then it is
@@ -139,7 +139,7 @@ Measured, forest before the village, 17,480 draws:
 | OpenGL again | 0.001 % | 0 | 5 | 0.0000 | 0.02 |
 | native, x1 | 0.113 % | 0.005 % | 49 | 0.015 | 0.41 |
 | native, x3 | 0.022 % | 0 | 9 | 0.010 | 0.18 |
-| through ANGLE, x1 | 27.7 % | 5.1 % | 93 | 3.08 | not measured |
+| through ANGLE (removed since), x1 | 27.7 % | 5.1 % | 93 | 3.08 | not measured |
 
 Default limits: 0.5 %, 0.05 %, mean 0.3 (at x3 the copies round by one step over half of the picture), tile 2. Lighting off, unfiltered textures or the last 10 draws missing are all
 reported. ANGLE is far because it has no texture LOD bias: with `NJ_METAL_NOBIAS=1` the native picture matches it (0.045 %).
@@ -165,7 +165,7 @@ reported. ANGLE is far because it has no texture LOD bias: with `NJ_METAL_NOBIAS
 4. **EFB copies, clears, peeks.** Done; scope not seen in a real scene yet, nor any copy of depth.
 5. **Full picture**: movies, menu background, 60 FPS interpolation done. A movie written by the processor (debug disc) has
    not been tried. HD textures still to check.
-6. **Pipelines on disk** and measures against OpenGL and ANGLE: done. Joined passes: to do.
+6. **Pipelines on disk** and measures against OpenGL: done. Joined passes: to do.
 7. **Metal 4** (done, optional): no faster on an M1, see section 6.
 8. Entry in the settings menu. Done; it is not the default.
 

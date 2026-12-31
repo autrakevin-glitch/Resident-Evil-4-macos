@@ -37,14 +37,10 @@
 #  define NJ_GL_HAS(feature) 1
 #endif
 
-// Ordinateur : le contexte vient-il d'ANGLE (OpenGL ES 3.0 par-dessus Metal, core/gl_backend.cpp) ?
-namespace nj::angle {
-inline bool on = false;
-inline const char *clip = nullptr;   // extension de gl_ClipDistance, nulle si absente
-inline bool clamp = false;           // GL_EXT_depth_clamp
-inline unsigned links = 0;          // programmes compiles, et leur temps (NJ_TIRONES)
+// OpenGL: programs compiled and the time they took (NJ_TIRONES).
+namespace nj::glstat {
+inline unsigned links = 0;
 inline double link_ms = 0;
-inline unsigned efb_depth_tex = 0;   // profondeur de l'EFB : une texture, pour la relire par un nuanceur
 }
 
 // Compteurs d'appels GL par image (GL ES seulement : sous GLAD ces noms sont deja des macros).

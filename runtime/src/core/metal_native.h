@@ -1,5 +1,5 @@
-// Native Metal output (macOS, in development): the window's CAMetalLayer, driven directly instead of through OpenGL or
-// ANGLE. Chosen in the settings (graphics_api = "metal-native") or by NJ_GRAPHICS, which wins; if anything is missing the game starts with OpenGL.
+// Native Metal output (macOS, in development): the window's CAMetalLayer, driven directly instead of through
+// OpenGL. Chosen in the settings (graphics_api = "metal-native") or by NJ_GRAPHICS, which wins; if anything is missing the game starts with OpenGL.
 // So far it clears, shows the menus and presents in step with the display; the game's picture comes with the renderer
 // (docs/METAL_NATIVE.md). One thread (the host loop) calls everything here.
 #pragma once

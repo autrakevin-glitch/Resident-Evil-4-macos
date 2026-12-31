@@ -1,5 +1,5 @@
 // What the launcher and the menus need from the graphics API, so that they do not care which one is running:
-// OpenGL (or OpenGL through ANGLE) or native Metal.
+// OpenGL or native Metal.
 #pragma once
 #include "imgui.h"
 

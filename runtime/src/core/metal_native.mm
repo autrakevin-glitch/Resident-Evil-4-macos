@@ -249,8 +249,7 @@ void write_bmp(const std::string &path, const uint8_t *bgra, int w, int h, int p
 bool wanted() {
   static const bool v = [] {
     const char *e = NJ_ENV("NJ_GRAPHICS");
-    if (e) return std::strcmp(e, "metal-native") == 0 || std::strcmp(e, "metal4") == 0;
-    return Config::get().backend == Backend::MetalNative || Config::get().backend == Backend::Metal4;
+    return (e ? backend_from_name(e) : Config::get().backend) != Backend::OpenGL;
   }();
   return v;
 }
@@ -331,7 +330,7 @@ bool open(SDL_Window *window) {
     const int display = SDL_GetWindowDisplayIndex(window);
     if (SDL_GetCurrentDisplayMode(display >= 0 ? display : 0, &mode) == 0 && mode.refresh_rate > 0)
       pace().refresh_ms = 1000.0 / mode.refresh_rate;
-    NJ_LOG << "[METAL-N] " << n->name << " | Metal 3 yes, Metal 4 " << (n->metal4 ? "in use" : metal4_here(device) ? "yes" : "no") << " | layer "
+    NJ_LOG << "[METAL-N] " << n->name << " | Metal 3 yes, Metal 4 " << (n->metal4 ? "in use" : metal4_here(device) ? "available" : "no") << " | layer "
            << layer.drawableSize.width << "x" << layer.drawableSize.height << " | display " << mode.refresh_rate << " Hz"
            << std::endl;
     return true;

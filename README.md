@@ -11,7 +11,7 @@ Tested on an M1 MacBook Pro (8 GB) from a clean clone:
 
 - The runtime, recompiler (`njrecomp`), and generated game build successfully.
 - The game runs at its original 30 fps, with an optional 60 FPS mode (see [below](#60-fps-mode)).
-- Graphics: OpenGL 4.1 (default), native Metal, or Metal through [ANGLE](https://chromium.googlesource.com/angle/angle), chosen in **F10 > Display > Graphics API**. Native Metal is new and still being tested; it needs no extra download.
+- Graphics: OpenGL 4.1 (default), Metal, or Metal 4 (a test, macOS 26 or later), chosen in **F10 > Display > Graphics API**. Metal is new and still being tested; it needs no extra download.
 - Keyboard and mouse: every action has its own key or mouse button (see [Controls](#controls)). Mouse aiming works for guns and the knife (USA retail disc).
 - Known issues: occasional short stalls, mostly when entering an area for the first time or in crowded fights; on-screen prompts still show the GameCube buttons.
 
@@ -34,8 +34,8 @@ This counts goals, not the effort each one takes.
 - [x] On-screen aim cursor
 - [x] Repository without game files
 - [x] Symbol list generator and step-by-step build guide
-- [x] Choice between OpenGL and Metal through ANGLE
-- [x] Native Metal renderer, without OpenGL or ANGLE
+- [x] Choice between OpenGL and Metal
+- [x] Native Metal renderer, without OpenGL
 - [x] Optional 60 FPS mode with in-between pictures
 - [x] Crosshair with its own camera beside the shoulder
 - [x] HD texture packs made for Dolphin, installed from the F10 menu
@@ -175,17 +175,9 @@ HOME="$HOME/re4-build/perfil" ~/re4-build/salida/build/Nightjar
 
 When the Nightjar window opens, click **Select Disc 1** and pick your `.iso`, `.gcm`, or `.rvz` image of Disc 1. The game will boot right after.
 
-To use native Metal, press **F10**, go to **Display > Graphics API**, choose **Metal (native)** and restart the game. If it cannot start, the game goes back to OpenGL.
+To use Metal, press **F10**, go to **Display > Graphics API**, choose **Metal** and restart the game. If it cannot start, the game goes back to OpenGL.
 
-### Step 6 (optional): Add Metal through ANGLE
-
-Only for the **Metal (ANGLE)** option, which translates OpenGL to Metal and appears in the list when its two libraries are present. Native Metal does not need this step. This downloads them from an official Electron release (about 120 MB), checks them and copies them next to the game:
-
-```sh
-bash ~/re4-build/nightjar-macos/tools/get_angle.sh ~/re4-build/salida/build
-```
-
-The first time an effect appears with Metal there can be a short freeze. The game remembers it and prepares it at the next launch. Keep V-Sync on in Metal to avoid tearing.
+The first time a new effect appears with Metal there can be a short freeze. The game remembers it and prepares it at the next launch. Keep V-Sync on in Metal to avoid tearing.
 
 ## Notes
 

@@ -1,7 +1,5 @@
-// Presentation avec Metal (ANGLE) : attendre le balayage de l'ecran avant d'echanger, comme SDL le fait pour
-// OpenGL sur macOS. ANGLE ne bloque pas dans l'echange : sans cette attente la boucle hote n'est plus en phase avec
-// l'ecran, les images s'empilent dans la file de la couche Metal et sortent a un rythme irregulier.
-// NJ_METALSYNC=0 : sans l'attente. NJ_TIRONES=1 : releve des images en retard ([TIRON]) et du rythme ([RITMO]).
+// The refresh of the display, for native Metal (metal_native.mm), and the swap of OpenGL.
+// NJ_TIRONES=1 : releve des images en retard ([TIRON]) et du rythme ([RITMO]) avec OpenGL.
 #include "gl_backend.h"
 
 #include "runtime/env.h"
@@ -17,9 +15,6 @@
 
 #if defined(__APPLE__)
 #include <CoreVideo/CoreVideo.h>
-#include <SDL_syswm.h>
-#include <objc/message.h>
-#include <objc/runtime.h>
 #define NJ_METAL_SYNC 1
 #elif defined(NJ_TEST_CV)
 #include NJ_TEST_CV
@@ -75,37 +70,6 @@ unsigned wait_tick() {
 }
 #endif
 
-#if defined(__APPLE__)
-template <class R, class... A> R msg(id o, const char *sel, A... a) {
-  return ((R(*)(id, SEL, A...))objc_msgSend)(o, sel_registerName(sel), a...);
-}
-id find_metal_layer(id layer, int depth = 0) {
-  if (!layer || depth > 4) return nullptr;
-  if (msg<BOOL>(layer, "isKindOfClass:", (Class)objc_getClass("CAMetalLayer"))) return layer;
-  id subs = msg<id>(layer, "sublayers");
-  const unsigned long n = subs ? msg<unsigned long>(subs, "count") : 0;
-  for (unsigned long i = 0; i < n; ++i)
-    if (id m = find_metal_layer(msg<id>(subs, "objectAtIndex:", i), depth + 1)) return m;
-  return nullptr;
-}
-// ANGLE ne touche la synchronisation de sa couche que si la valeur demandee change : on la pose nous-memes.
-void set_layer_sync(SDL_Window *window, bool on) {
-  SDL_SysWMinfo wm;
-  SDL_VERSION(&wm.version);
-  if (!SDL_GetWindowWMInfo(window, &wm) || wm.subsystem != SDL_SYSWM_COCOA) return;
-  id view = msg<id>((id)wm.info.cocoa.window, "contentView");
-  id layer = view ? find_metal_layer(msg<id>(view, "layer")) : nullptr;
-  if (!layer) {
-    NJ_LOG << "[METAL] couche introuvable" << std::endl;
-    return;
-  }
-  const bool was = msg<BOOL>(layer, "displaySyncEnabled");
-  msg<void>(layer, "setDisplaySyncEnabled:", (BOOL)on);
-  NJ_LOG << "[METAL] synchro de la couche : " << was << " -> " << on << ", images en file : "
-         << msg<unsigned long>(layer, "maximumDrawableCount") << std::endl;
-}
-#endif
-
 }  // namespace
 
 unsigned display_wait_tick() {
@@ -117,27 +81,6 @@ unsigned display_wait_tick() {
 
 void gl_backend_swap(SDL_Window *window, double prepare_ms, double render_ms) {
   static const bool diag = NJ_ENV("NJ_TIRONES") != nullptr;
-  double wait = 0;
-  unsigned passed = 1;
-#ifdef NJ_METAL_SYNC
-  static const bool want = [] { const char *e = NJ_ENV("NJ_METALSYNC"); return !(e && e[0] == '0'); }();
-  if (angle::on) {
-    const int interval = SDL_GL_GetSwapInterval();
-#if defined(__APPLE__)
-    static int applied = -1;
-    if (applied != interval) {
-      applied = interval;
-      set_layer_sync(window, interval != 0);
-    }
-#endif
-    if (want && interval != 0 && start_ticks()) {
-      glFlush();   // le GPU travaille pendant l'attente
-      const auto t = Clock::now();
-      passed = wait_tick();
-      wait = ms_since(t);
-    }
-  }
-#endif
   const auto s = Clock::now();
   SDL_GL_SwapWindow(window);
   if (!diag) return;
@@ -148,15 +91,15 @@ void gl_backend_swap(SDL_Window *window, double prepare_ms, double render_ms) {
   const double dt = ms_since(last);
   last = Clock::now();
   ++n;
-  const unsigned refreshes = angle::on ? passed : (unsigned)(dt / 16.67 + 0.5);
+  const unsigned refreshes = (unsigned)(dt / 16.67 + 0.5);
   ++bucket[refreshes <= 1 ? 0 : refreshes == 2 ? 1 : 2];
   if (dt > 25.0) {
     ++late;
-    NJ_PRINTF("[TIRON] dt=%.1f dibujar=%.1f preparar=%.1f esperar=%.1f mostrar=%.1f programas=%u/%.1f\n", dt, render_ms,
-              prepare_ms, wait, swap, angle::links - last_links, angle::link_ms - last_link_ms);
+    NJ_PRINTF("[TIRON] dt=%.1f dibujar=%.1f preparar=%.1f mostrar=%.1f programas=%u/%.1f\n", dt, render_ms,
+              prepare_ms, swap, glstat::links - last_links, glstat::link_ms - last_link_ms);
   }
-  last_links = angle::links;
-  last_link_ms = angle::link_ms;
+  last_links = glstat::links;
+  last_link_ms = glstat::link_ms;
   if (ms_since(report) >= 5000.0) {
     NJ_PRINTF("[RITMO] imagenes=%u a_tiempo=%u un_hueco=%u mas=%u tarde=%u\n", n, bucket[0], bucket[1], bucket[2], late);
     n = late = bucket[0] = bucket[1] = bucket[2] = 0;

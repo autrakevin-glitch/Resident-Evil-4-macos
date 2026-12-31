@@ -3,7 +3,7 @@
 
   tools/compare_renderers.py --replay <FifoReplay> [options] <recording.dff>...
 
-  --a opengl --b metal-native   the two renderers (opengl, metal = through ANGLE, metal-native)
+  --a opengl --b metal-native   the two renderers (opengl, metal-native, metal4)
   --env-b NAME=VALUE            set for the second one only (for example NJ_DRAWSTOP=200, to see the tool catch an error)
   --env NAME=VALUE              set for both
   --frames N                    pictures per recording (default 5)

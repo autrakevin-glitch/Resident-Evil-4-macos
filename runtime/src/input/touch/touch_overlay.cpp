@@ -86,7 +86,7 @@ bool g_failed = false;
 
 GLuint compile(GLenum type, const char* body) {
     GLuint s = glCreateShader(type);
-    const char* src[2] = {nj::angle::on ? "#version 300 es\nprecision mediump float;\n" : kHeader, body};
+    const char* src[2] = {kHeader, body};
     glShaderSource(s, 2, src, nullptr);
     glCompileShader(s);
     GLint ok = 0;

@@ -11,6 +11,7 @@
 #include "runtime/cpu_context.h"
 #include "runtime/env.h"
 #include "runtime/game_version.h"
+#include "runtime/gx/fifo_record.h"
 #include "runtime/log.h"
 
 extern "C" void nj_dispatch_one(nj::runtime::GuestCpu& cpu);
@@ -50,6 +51,7 @@ void write(MMU& m, uint32_t a, Vec v) {
 
 // Millimetres. Aiming only brings the camera forward along its own line: what is under the crosshair stays there.
 constexpr float kHeight = 1640, kSide = 440, kFar = 1250, kNear = 820;
+constexpr float kLook = 1500;           // from him to the point looked at
 constexpr float kWallRoom = 160;       // kept between the camera and a wall
 constexpr float kLowest = -0.95f, kHighest = 0.85f;
 
@@ -144,7 +146,7 @@ void follow(float& now, float to) { now += (to - now) * (to < now ? 0.6f : 0.09f
 
 struct View {
     Vec pos, ahead;
-    float fovy;
+    float fovy, reach;                 // reach: from the camera to the point it looks at
 };
 
 // The game's registers are put back by the caller.
@@ -168,7 +170,10 @@ View over_shoulder(GuestCpu& cpu, uint32_t pl, float fovy) {
     }
     follow(s_back, std::max(60.0f, free));
     if (s_back > back) s_back = back;
-    return {beside - ahead * s_back, ahead, fovy};
+    // The point looked at is as far in front of him as the game's. When something takes hold of him the game goes from that point back
+    // to the camera and stops at the first wall: a point behind a wall left the camera in front of him, and him out of the picture.
+    const float before = std::max(0.0f, std::min(kLook, room(cpu, beside, beside + ahead * (kLook + kWallRoom)) - kWallRoom));
+    return {beside - ahead * s_back, ahead, fovy, s_back + before};
 }
 
 void camera(GuestCpu& cpu, uint32_t cam) {
@@ -251,7 +256,7 @@ void camera(GuestCpu& cpu, uint32_t cam) {
         m.write_f32(cam + 32 + 4 * i, column[i].z);
     }
     write(m, cam + kPos, v.pos);
-    write(m, cam + kAt, v.pos + v.ahead * 5000.0f);
+    write(m, cam + kAt, v.pos + v.ahead * v.reach);
     m.write_f32(cam + kAt + 12, 0);   // roll
     m.write_f32(cam + kFovy, v.fovy);
     write(m, cam + kUp, up);
@@ -338,6 +343,48 @@ void wider(GuestCpu& cpu, uint32_t cam) {
     s_given_pos = read(m, cam + kPos);
     if (s_has_wrote) s_wrote = s_given_pos;
 }
+
+#ifdef NJ_DEVTOOLS
+// NJ_GRABLOG=<recordings>: while something has hold of Leon, where his chest falls on the picture (inside: both within 1, in front: depth
+// over 0), and a recording of some of the moments (FifoReplay).
+void watch_leon(GuestCpu& cpu, uint32_t cam) {
+    static const char* const e = NJ_ENV("NJ_GRABLOG");
+    if (!e) return;
+    static int left = std::atoi(e), n = 0, seen = -1;
+    MMU& m = cpu.mmu;
+    const uint32_t pl = m.read32(kPPL);
+    if (!heap_ptr(pl)) return;
+    const int state = m.read8(pl + kRoutine), r = m.read8(pl + kRoutine + 1);
+    if (state * 256 + r != seen) NJ_LOG << "[LEON] now " << state << '/' << r << std::endl;
+    if (state * 256 + r != seen) n = 0;
+    seen = state * 256 + r;
+    ++n;
+    static Vec before, held;           // the camera of the last picture, and the one at the end of the last time something held him
+    const Vec was = before;
+    before = read(m, cam + kPos);
+    if (state == 4 && n == 1) {
+        const Vec a = read(m, kCamCtrl + kSmooth + kPos), b = read(m, pl + kPlace);
+        const auto tell = [&](const char* w, Vec v) { NJ_LOG << ' ' << w << '=' << v.x - b.x << ',' << v.y - b.y << ',' << v.z - b.z; };
+        NJ_LOG << "[LEON] grabbed, from him:";
+        tell("game", s_game); tell("picture", before); tell("last picture", was); tell("follows", a); tell("end of the last time", held);
+        NJ_LOG << std::endl;
+    }
+    if (state == 4) held = before;
+    if (state != 4 || n > 40) return;
+    const Vec at = read(m, pl + kPlace), pos = read(m, cam + kPos), ahead = unit(read(m, cam + kAt) - pos), right = unit(cross(ahead, {0, 1, 0})), up = cross(right, ahead);
+    const Vec d = at + Vec{0, 1250, 0} - pos;
+    const auto dot = [](Vec a, Vec b) { return a.x * b.x + a.y * b.y + a.z * b.z; };
+    const float t = std::tan(m.read_f32(cam + kFovy) * kPi / 360), z = dot(d, ahead);
+    const bool out = z <= 0 || std::fabs(dot(d, right) / (z * t * 4 / 3)) > 1 || std::fabs(dot(d, up) / (z * t)) > 1;
+    NJ_LOG << "[LEON] " << state << '/' << r << '/' << (int)m.read8(pl + kRoutine + 2) << " n=" << n << (out ? " OUT" : "") << " x=" << dot(d, right) / (z * t * 4 / 3) << " y=" << dot(d, up) / (z * t) << " depth=" << z
+           << " mode=" << (int)m.read8(kCamCtrl + kMode) << " fovy=" << m.read_f32(cam + kFovy) << " on=" << s_on << " smoothed=" << length(pos - read(m, kCamCtrl + kSmooth + kPos)) << " yaw=" << s_yaw << " rot=" << m.read_f32(pl + kRotY) << std::endl;
+    if (left > 0 && state == 4 && (n == 4 || n == 10) && out) {
+        --left;
+        NJ_LOG << "[LEON] recorded" << std::endl;
+        gx::rec::request(1);
+    }
+}
+#endif
 
 }  // namespace
 
@@ -496,6 +543,9 @@ void nj_camera_projection(nj::runtime::GuestCpu& cpu, void (*orig)(nj::runtime::
     if (cpu.lr == 0x800BEAFCu && heap_ptr(g) && cpu.gpr[3] == g + kCam + kProj) {
         camera(cpu, g + kCam);
         if (supported()) wider(cpu, g + kCam);
+#ifdef NJ_DEVTOOLS
+        watch_leon(cpu, g + kCam);
+#endif
     }
     orig(cpu);
 }

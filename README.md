@@ -13,14 +13,14 @@ Tested on an M1 MacBook Pro (8 GB) from a clean clone:
 - The game runs at its original 30 fps, with an optional 60 FPS mode (see [below](#60-fps-mode)).
 - Graphics: OpenGL 4.1 (default), Metal, or Metal 4 (a test, macOS 26 or later), chosen in **F10 > Display > Graphics API**. Metal is new and still being tested; it needs no extra download.
 - Keyboard and mouse: every action has its own key or mouse button (see [Controls](#controls)). Mouse aiming works for guns and the knife (USA retail disc).
-- Known issues: occasional short stalls, mostly when entering an area for the first time or in crowded fights; on-screen prompts still show the GameCube buttons.
+- Known issues: occasional short stalls, mostly when entering an area for the first time or in crowded fights; plants that pass very close to the camera can show dark patches around them (seen when Leon dodges the boulder, with OpenGL and Metal; not compared with a console).
 
-Not tested yet: a full playthrough, the shop and the files screen with native Metal, Ashley's sections with the keyboard, and real gamepads with this version. The island (disc 2) was only reached by jumping to its rooms in a test build, not by playing up to it.
+Not tested yet: a full playthrough, the shop and the files screen with native Metal, Ashley's sections with the keyboard, the quick-time actions beyond the two boulders and the scene in the cabin with Luis, and real gamepads with this version. The island (disc 2) was only reached by jumping to its rooms in a test build, not by playing up to it.
 
 <!-- NJ_PROGRESS -->
 ## Progress
 
-`████████████████░░░░` **14 of 18 goals (78%)**
+`█████████████████░░░` **15 of 18 goals (83%)**
 
 This counts goals, not the effort each one takes.
 
@@ -39,16 +39,16 @@ This counts goals, not the effort each one takes.
 - [x] Optional 60 FPS mode with in-between pictures
 - [x] Crosshair with its own camera beside the shoulder
 - [x] HD texture packs made for Dolphin, installed from the F10 menu
+- [x] Keyboard/mouse button icons
 
 ### To do
-- [x] Keyboard/mouse button icons
 - [ ] Fix frame drops in crowded areas
 - [ ] Test the guide on a brand-new Mac
 - [ ] Test a full playthrough
 
 ## Controls
 
-Default keys. Each action takes up to two keys, mouse buttons or wheel notches; change them in **F10 > Keyboard and mouse**, which also has the mouse speed. They are saved in `input.ini`.
+Default keys. Each action takes up to two keys, mouse buttons or wheel notches; change them in **F10 > Controls** (**Keyboard and mouse** in the Classic menu), which also has the mouse speed. They are saved in `input.ini`.
 
 The prompts of the game show your own keys (**F10 > Controls > Button prompts**): **Automatic** follows the last device you used, **Keyboard and mouse** and **GameCube** always show the same. The keys are drawn by the port. The pages of the game's own manual still show the GameCube pad, because the pad is part of their picture.
 
@@ -68,6 +68,8 @@ The prompts of the game show your own keys (**F10 > Controls > Button prompts**)
 | Map | M |
 | Options (pause) | Esc or P |
 | Skip cutscene | Esc or Return |
+| Quick-time: tap quickly (running from the boulder) | D |
+| Quick-time: two buttons together (dodging) | A + D, or both mouse buttons, as the prompt shows |
 
 | In the game's menus | Keys |
 |---|---|
@@ -78,7 +80,7 @@ The prompts of the game show your own keys (**F10 > Controls > Button prompts**)
 | Examine (Y) | F |
 | Rotate or change page (L / R) | Q / R |
 
-**F10 > Keyboard and mouse > Movement** has three ways of moving:
+**F10 > Controls > Movement** has three ways of moving:
 
 - **Original**: the camera stays behind Leon; the mouse only looks around, and the view comes back.
 - **Turn Leon**: he turns with the mouse.
@@ -90,11 +92,13 @@ Without the crosshair, **Laser color** and **Laser opacity** change the line and
 
 **F10 > Aim > Aim speed-up** (**Original** or **Fast**) is how long Leon takes to raise a gun or the knife: Fast cuts it to about half, and the first slash comes sooner. Rate of fire, damage and reloading stay the same. With either, the mouse moves the aim from the first moment and a Fire pressed while he raises the weapon goes off as soon as it is up.
 
-Two more options are still being tested and are off by default. With Side steps, **F10 > Keyboard and mouse > Animations > Remaster (test)** gives Leon other standing, walking and running animations, written for this project and mixed with a free library (see [Credits](#credits)); aiming keeps the original ones. **F10 > Graphics > Leon and characters > Improved (test)**, only in native Metal, draws rounder outlines and sharper clothes and skin, made from your own disc while you play.
+Two more options are still being tested and are off by default. With Side steps, **F10 > Controls > Animations > Remaster (test)** gives Leon other standing, walking and running animations, written for this project and mixed with a free library (see [Credits](#credits)); aiming keeps the original ones. **F10 > Graphics > Leon and characters > Improved (test)**, only in native Metal, draws rounder outlines and sharper clothes and skin, made from your own disc while you play.
 
 **F10 > Textures** (macOS) installs the *Resident Evil 4 HD Project* for GameCube, by Albert Marin and Cris Morales, converted by SpiderCop. **Download** opens its page in the browser; **Install** reads the .rar you choose, without changing it, and takes about two minutes and 10 GB. This port contains no picture of the pack. The textures are loaded in the background, in native Metal and OpenGL.
 
-**F10** always opens the port's own menu. **Display > Menu style** changes its look and the one of the start screen: **Modern** or **Classic**. The fonts are the ones of macOS; none is included.
+**F10** always opens the port's own menu. **Display > Menu style** changes its look and the one of the start screen: **Modern**, **Briefcase**, **Case file**, **Gothic**, **Glass** or **Classic**. **Display > Language** has twelve languages; the translations were not checked by native speakers. The fonts are the ones of macOS; none is included.
+
+**Brightness** in F10 is the game's own option, saved with your game. It now changes the picture, as on the console; at 0 nothing changes.
 
 ## 60 FPS mode
 
@@ -177,7 +181,7 @@ When the Hey, Stranger window opens, click **Select Disc 1** and pick your `.iso
 
 To use Metal, press **F10**, go to **Display > Graphics API**, choose **Metal** and restart the game. If it cannot start, the game goes back to OpenGL.
 
-The first time a new effect appears with Metal there can be a short freeze. The game remembers it and prepares it at the next launch. Keep V-Sync on in Metal to avoid tearing.
+With Metal, a loading screen prepares the known effects at launch. The list that comes with the port has only the text of shaders written by the port, nothing of the game's pictures or models. The first time a new effect appears there can still be a short freeze; the game remembers it and prepares it at the next launch. Keep V-Sync on in Metal to avoid tearing.
 
 ## Notes
 

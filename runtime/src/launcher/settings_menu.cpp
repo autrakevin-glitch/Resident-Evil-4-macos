@@ -1296,11 +1296,20 @@ void menu_frame(SDL_Window *window) {
                 static const auto in_use = [] {
                     return metal_native::active() ? (metal_native::metal4_active() ? Backend::Metal4 : Backend::MetalNative) : nj::angle::on ? Backend::Metal : Backend::OpenGL;
                 };
-                const bool tried = metal_native::wanted() ? m_api == (int)Backend::MetalNative || m_api == (int)Backend::Metal4 : gl_backend_want_metal() && m_api == (int)Backend::Metal;
+                // The setting as it was when the game started: only then does another one in use mean that it could not start.
+                static const Backend at_start = Config::get().backend;
                 c.options.back().warn = NJ_ENV("NJ_GRAPHICS") ? "Started with a fixed choice (NJ_GRAPHICS), which wins this time."
-                                        : tried && !metal_native::active() ? "It could not start on this computer: the game is using OpenGL."
-                                                : "Restart the game to apply this change.";
+                                        : m_api != (int)at_start ? "Restart the game to apply this change."
+                                        : metal_native::active() ? "Metal 4 could not start on this computer: the game is using Metal."
+                                                                 : "It could not start on this computer: the game is using OpenGL.";
                 c.options.back().warn_when = [](int v) { return (Backend)v != in_use(); };
+                rm::Option now;
+                now.label = "In use now"; now.kind = rm::Kind::Info;
+                now.text = [] {
+                    const Backend b = in_use();
+                    return b == Backend::Metal4 ? "Metal 4" : b == Backend::MetalNative ? "Metal" : b == Backend::Metal ? "Metal (ANGLE)" : "OpenGL";
+                };
+                add(c, now);
             }
 #endif
             {

@@ -188,6 +188,14 @@ static const Extra kExtra[] = {
 
 // The question of crosshair_notice.cpp and the name of a movement, in every language: fr, pt, es, de, it, ru, tr, pl, ja, ko, zh (the order of kLangs after English).
 static const char *const kEvery[][12] = {
+    {"In use now",
+     "Utilisé en ce moment", "Em uso agora", "En uso ahora", "Jetzt in Benutzung", "In uso ora", "Сейчас используется", "Şu anda kullanılan", "Teraz używane", "現在使用中", "현재 사용 중", "当前使用"},
+    {"Metal 4 could not start on this computer: the game is using Metal.",
+     "Metal 4 n'a pas pu démarrer sur cet ordinateur : le jeu utilise Metal.", "O Metal 4 não pôde iniciar neste computador: o jogo está usando Metal.",
+     "Metal 4 no pudo arrancar en este ordenador: el juego usa Metal.", "Metal 4 konnte auf diesem Computer nicht starten: Das Spiel benutzt Metal.",
+     "Metal 4 non si è avviato su questo computer: il gioco usa Metal.", "Metal 4 не запустился на этом компьютере: игра использует Metal.",
+     "Metal 4 bu bilgisayarda başlatılamadı: oyun Metal kullanıyor.", "Metal 4 nie uruchomił się na tym komputerze: gra używa Metal.",
+     "このコンピューターではMetal 4を起動できませんでした。Metalを使用しています。", "이 컴퓨터에서 Metal 4를 시작할 수 없어 Metal을 사용합니다.", "Metal 4 无法在此电脑上启动：游戏正在使用 Metal。"},
     {"Laser color",
      "Couleur du laser", "Cor do laser", "Color del láser", "Laserfarbe", "Colore del laser", "Цвет лазера", "Lazer rengi", "Kolor lasera", "レーザーの色", "레이저 색", "激光颜色"},
     {"Laser opacity",

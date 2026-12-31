@@ -31,8 +31,8 @@ void set_vsync(bool on);
 bool begin(float r, float g, float b);
 // The game's picture into the window: src = (x0, y0, x1, y1) in pixels of the EFB, dst = (x, y, w, h) in pixels of the window,
 // both from the top left. Reduced by area in linear light, as present_area.cpp.
-void draw_game(const float src[4], const float dst[4]);
-void draw_movie(const uint8_t *rgba, int w, int h, const float src[4], const float dst[4]);
+void draw_game(const float src[4], const float dst[4], float gain = 1);   // gain: the brightness of the game's options
+void draw_movie(const uint8_t *rgba, int w, int h, const float src[4], const float dst[4], float gain = 1);
 // The window without menus, in the texture `made` (created when 0), for the menu's background. First row at the bottom.
 bool capture(uint64_t &made, int w, int h);
 void imgui(ImDrawData *data);
@@ -69,8 +69,8 @@ inline bool efb_read(std::vector<uint8_t> &, int &, int &) { return false; }
 inline const char *device_name() { return ""; }
 inline void set_vsync(bool) {}
 inline bool begin(float, float, float) { return false; }
-inline void draw_game(const float *, const float *) {}
-inline void draw_movie(const uint8_t *, int, int, const float *, const float *) {}
+inline void draw_game(const float *, const float *, float = 1) {}
+inline void draw_movie(const uint8_t *, int, int, const float *, const float *, float = 1) {}
 inline bool capture(uint64_t &, int, int) { return false; }
 inline void imgui(ImDrawData *) {}
 inline void present() {}

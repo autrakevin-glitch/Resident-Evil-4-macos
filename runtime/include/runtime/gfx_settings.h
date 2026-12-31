@@ -135,7 +135,7 @@ extern int g_character;
 // [dx0,dx1] x [dy0,dy1] du tampon draw_fbo (0 = la fenetre) par moyenne de surface. Faux si le programme n'a
 // pas pu etre construit (l'appelant garde alors glBlitFramebuffer).
 bool present_area(unsigned tex, int tex_w, int tex_h, int sx0, int sy0, int sx1, int sy1,
-                  int dx0, int dy0, int dx1, int dy1, unsigned draw_fbo = 0);
+                  int dx0, int dy0, int dx1, int dy1, unsigned draw_fbo = 0, float gain = 1);
 
 inline int efb_w() { return kEfbW * g_scale; }
 inline int efb_h() { return kEfbH * g_scale; }

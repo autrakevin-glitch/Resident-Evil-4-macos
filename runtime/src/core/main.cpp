@@ -871,6 +871,10 @@ bool update_wide_mode() {
 // Presentation : l'image du jeu garde ses proportions, centree (4:3, les bandes laterales
 // accueillant les commandes tactiles, ou 16:9 pendant les bandes cinema) ; pendant une video, le
 // XFB converti (bande 16:9 du milieu, lignes h/8..7h/8, si le 16:9 est permis).
+// The brightness of the game's options (34..114, 64 = as it is). The console applies it when it copies the picture to the television, with
+// the weights of the copy filter (USA 0x80124608: each weight x brightness / 64); the movies do not go through that copy.
+float game_gain() { return gfx::g_game_cur_brightness > 0 ? std::clamp(gfx::g_game_cur_brightness, 34, 114) / 64.f : 1.f; }
+
 void present_image(HostLoop &L, int draw_w, int draw_h) {
   namespace tch = rt::input::touch;
   if (rt::metal_native::active()) {
@@ -892,7 +896,7 @@ void present_image(HostLoop &L, int draw_w, int draw_h) {
     const float x0 = std::floor(to.x), y0 = std::floor(to.y), x1 = std::floor(to.x + to.w), y1 = std::floor(to.y + to.h);
     const float dst[4] = {x0, draw_h - y1, x1 - x0, y1 - y0};
     if (movie) rt::metal_native::draw_movie(L.xfb_rgba.data(), w, h, src, dst);
-    else rt::metal_native::draw_game(src, dst);
+    else rt::metal_native::draw_game(src, dst, game_gain());
     return;
   }
   nj_fbo(GL_FRAMEBUFFER, 0);
@@ -948,7 +952,7 @@ void present_image(HostLoop &L, int draw_w, int draw_h) {
 #endif
   if (area)
     area = gfx::present_area(L.hv.efb_color, 640 * gfx::g_scale, 480 * gfx::g_scale, 0, y0, src_w, y1,
-                             dx0, dy0, dx1, dy1);
+                             dx0, dy0, dx1, dy1, 0, game_gain());
   if (!area)
     glBlitFramebuffer(0, y0, src_w, y1, dx0, dy0, dx1, dy1, GL_COLOR_BUFFER_BIT, GL_LINEAR);
   {   // diagnostic natif (ecran noir en jeu alors que l'image recue est allumee, 12/11)

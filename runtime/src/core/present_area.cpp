@@ -22,7 +22,7 @@ namespace nj::runtime::gfx {
 namespace {
 
 GLuint g_prog = 0, g_vao = 0;
-GLint g_u_src = -1, g_u_size = -1, g_u_tex = -1;
+GLint g_u_src = -1, g_u_size = -1, g_u_tex = -1, g_u_gain = -1;
 bool g_failed = false;
 
 GLuint compile(GLenum type, const char *src) {
@@ -62,13 +62,14 @@ bool build() {
         "uniform sampler2D u_tex;\n"
         "uniform vec4 u_src;\n"
         "uniform vec2 u_size;\n"
+        "uniform float u_gain;\n"
         "vec3 lin(vec3 c) { return pow(c, vec3(2.2)); }\n"
         "void main() {\n"
         "  vec2 span = u_src.zw - u_src.xy;\n"
         "  vec2 p = u_src.xy + uv * span;\n"
         "  vec2 fp = abs(span) / u_size;\n"
         "  vec2 ts = vec2(textureSize(u_tex, 0));\n"
-        "  if (fp.x <= 1.0 && fp.y <= 1.0) { color = vec4(texture(u_tex, p / ts).rgb, 1.0); return; }\n"
+        "  if (fp.x <= 1.0 && fp.y <= 1.0) { color = vec4(texture(u_tex, p / ts).rgb * u_gain, 1.0); return; }\n"
         "  fp = max(fp, vec2(1.0));\n"
         "  vec2 lo = p - 0.5 * fp, hi = p + 0.5 * fp;\n"
         "  ivec2 a = ivec2(floor(lo)), b = ivec2(ceil(hi)) - 1;\n"
@@ -82,7 +83,7 @@ bool build() {
         "      wsum += w;\n"
         "    }\n"
         "  }\n"
-        "  color = vec4(pow(sum / max(wsum, 1e-6), vec3(1.0 / 2.2)), 1.0);\n"
+        "  color = vec4(pow(sum / max(wsum, 1e-6), vec3(1.0 / 2.2)) * u_gain, 1.0);\n"
         "}\n"_g;
     std::string vs = std::string(head) + vs_body, fs = std::string(head) + fs_body;
     GLuint v = compile(GL_VERTEX_SHADER, vs.c_str()), f = compile(GL_FRAGMENT_SHADER, fs.c_str());
@@ -103,6 +104,7 @@ bool build() {
     g_u_src = glGetUniformLocation(g_prog, "u_src"_g);
     g_u_size = glGetUniformLocation(g_prog, "u_size"_g);
     g_u_tex = glGetUniformLocation(g_prog, "u_tex"_g);
+    g_u_gain = glGetUniformLocation(g_prog, "u_gain"_g);
     glGenVertexArrays(1, &g_vao);
     return true;
 }
@@ -110,7 +112,7 @@ bool build() {
 }  // namespace
 
 bool present_area(unsigned tex, int tex_w, int tex_h, int sx0, int sy0, int sx1, int sy1,
-                  int dx0, int dy0, int dx1, int dy1, unsigned draw_fbo) {
+                  int dx0, int dy0, int dx1, int dy1, unsigned draw_fbo, float gain) {
     (void) tex_w;
     (void) tex_h;
     if (g_failed)
@@ -149,6 +151,7 @@ bool present_area(unsigned tex, int tex_w, int tex_h, int sx0, int sy0, int sx1,
     glGetTexParameteriv(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, &mag_f);
     nj_tex_filter(GL_LINEAR);
     glUniform1i(g_u_tex, 0);
+    glUniform1f(g_u_gain, gain);
     glUniform4f(g_u_src, (float) sx0, (float) sy0, (float) sx1, (float) sy1);
     glUniform2f(g_u_size, (float) (dx1 - dx0), (float) (dy1 - dy0));
     glDrawArrays(GL_TRIANGLES, 0, 3);

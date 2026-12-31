@@ -1,4 +1,5 @@
 // MenuSheet <folder> <width> <height> [style [lang [keys]]]: pictures of the menu, of the shaders screen and of the start screen, in a window that never shows.
+// keys "metal": the same shaders and start screens drawn with Metal, and a grey ramp at brightness 34, 64 and 114.
 // keys: d u l r e(nter) x(esc) q(previous section) n(ext section), w(ait), and f to take a picture; the same on a pad: D U L R A B Q N; the menu is drawn a few times after each.
 #define SDL_MAIN_HANDLED
 #include <SDL.h>
@@ -10,6 +11,7 @@
 #include <vector>
 
 #include "input/bindings.h"
+#include "../core/metal_native.h"
 #include "../core/ui_gpu.h"
 #include "common/gl.h"
 #include "launcher/launcher.h"
@@ -36,6 +38,37 @@ static void picture(const std::string &path, int w, int h, bool shown) {
     std::printf("%s gl 0x%x\n", path.c_str(), (unsigned)glGetError());
 }
 
+static int metal_pictures(const std::string &dir, int w, int h) {
+    namespace mn = nj::runtime::metal_native;
+    SDL_Window *win = SDL_CreateWindow("MenuSheet", 0, 0, w, h, SDL_WINDOW_METAL | SDL_WINDOW_HIDDEN);
+    if (!win || !mn::open(win)) return 3;
+    mn::set_vsync(false);
+    gfx::set_config_path((dir + "/config.toml").c_str());
+    for (int i = 0; i < 4; ++i) {
+        if (i == 3) mn::request_shot(dir + "/shaders.bmp");
+        if (!mn::begin(0, 0, 0)) { std::printf("no drawable\n"); return 4; }
+        gfx::shaders_frame(win, 212, 431);
+        mn::present();
+    }
+    std::vector<uint8_t> ramp(256 * 16 * 4, 255);
+    for (int y = 0; y < 16; ++y)
+        for (int x = 0; x < 256; ++x)
+            for (int c = 0; c < 3; ++c) ramp[(size_t)(y * 256 + x) * 4 + c] = (uint8_t)x;
+    for (int b : {34, 64, 114}) {
+        const float src[4] = {0, 0, 256, 16}, dst[4] = {0, 0, 256, 16};
+        mn::request_shot(dir + "/ramp" + std::to_string(b) + ".bmp");
+        if (!mn::begin(0, 0, 0)) return 4;
+        mn::draw_movie(ramp.data(), 256, 16, src, dst, b / 64.f);
+        mn::present();
+    }
+    setenv("NJ_START_SHOT", (dir + "/start.bmp").c_str(), 1);
+    SDL_AddTimer(3500, [](Uint32, void *) -> Uint32 { SDL_Event q{}; q.type = SDL_QUIT; SDL_PushEvent(&q); return 0; }, nullptr);
+    std::string a, b, c;
+    nj::launcher::run(win, a, b, c);
+    mn::close();
+    return 0;
+}
+
 static const char kPad[] = "DULRABQN";   // d-pad, A, B, L1, R1
 
 int main(int argc, char **argv) {
@@ -43,6 +76,11 @@ int main(int argc, char **argv) {
     const std::string dir = argv[1], lang = argc > 5 ? argv[5] : "en", keys = argc > 6 ? argv[6] : "f";
     int w = std::atoi(argv[2]), h = std::atoi(argv[3]);
     if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_EVENTS) < 0) return 2;
+    if (keys == "metal") {
+        nj::runtime::Config::get().ui_language = lang;
+        gfx::g_menu_style = nj::rmenu::style_of_id(argv[4]);
+        return metal_pictures(dir, w, h);
+    }
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 3);
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 2);
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_CORE);

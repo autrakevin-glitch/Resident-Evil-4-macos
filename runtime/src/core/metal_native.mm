@@ -393,7 +393,7 @@ bool begin(float r, float g, float b) {
 static id<MTLRenderPipelineState> make_game_pipeline() {
   static const char *src = R"(#include <metal_stdlib>
 using namespace metal;
-struct U { float4 src; float2 size; };
+struct U { float4 src; float2 size; float gain; };
 struct V { float4 pos [[position]]; float2 uv; };
 vertex V v(uint i [[vertex_id]]) {
   float2 p = float2(float((i << 1) & 2), float(i & 2));
@@ -403,7 +403,7 @@ fragment float4 f(V in [[stage_in]], constant U &u [[buffer(0)]], texture2d<floa
   constexpr sampler smooth(filter::linear, address::clamp_to_edge);
   float2 span = u.src.zw - u.src.xy, p = u.src.xy + in.uv * span, fp = abs(span) / u.size;
   float2 size = float2(t.get_width(), t.get_height());
-  if (fp.x <= 1 && fp.y <= 1) return float4(t.sample(smooth, p / size).rgb, 1);
+  if (fp.x <= 1 && fp.y <= 1) return float4(t.sample(smooth, p / size).rgb * u.gain, 1);
   fp = max(fp, 1.0f);
   float2 lo = p - 0.5f * fp, hi = p + 0.5f * fp;
   int2 a = int2(floor(lo)), b = int2(ceil(hi)) - 1, last = int2(size) - 1;
@@ -417,7 +417,7 @@ fragment float4 f(V in [[stage_in]], constant U &u [[buffer(0)]], texture2d<floa
       total += w;
     }
   }
-  return float4(pow(sum / max(total, 1e-6f), 1 / 2.2f), 1);
+  return float4(pow(sum / max(total, 1e-6f), 1 / 2.2f) * u.gain, 1);
 })";
   NSError *err = nil;
   id<MTLLibrary> lib = [s->device newLibraryWithSource:@(src) options:nil error:&err];
@@ -433,7 +433,7 @@ fragment float4 f(V in [[stage_in]], constant U &u [[buffer(0)]], texture2d<floa
 // What the window shows of the game, to draw it again for the menu.
 struct Shown {
   id<MTLTexture> tex = nil;
-  float src[4] = {}, dst[4] = {};
+  float src[4] = {}, dst[4] = {}, gain = 1;
 };
 static Shown &shown() {
   static Shown *p = new Shown;
@@ -442,7 +442,7 @@ static Shown &shown() {
 
 static void draw_shown(id<MTLRenderCommandEncoder> e, bool upside_down) {
   const Shown &g = shown();
-  float u[8] = {g.src[0], g.src[1], g.src[2], g.src[3], g.dst[2], g.dst[3], 0, 0};
+  float u[8] = {g.src[0], g.src[1], g.src[2], g.src[3], g.dst[2], g.dst[3], g.gain, 0};
   if (upside_down) std::swap(u[1], u[3]);
   [e setCullMode:MTLCullModeNone];
   [e setViewport:(MTLViewport){g.dst[0], g.dst[1], g.dst[2], g.dst[3], 0, 1}];
@@ -451,7 +451,7 @@ static void draw_shown(id<MTLRenderCommandEncoder> e, bool upside_down) {
   [e drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
 }
 
-static void draw_picture(id<MTLTexture> t, const float src[4], const float dst[4]) {
+static void draw_picture(id<MTLTexture> t, const float src[4], const float dst[4], float gain) {
   if (!s || !s->encoder || dst[2] <= 0 || dst[3] <= 0) return;
   @autoreleasepool {
     if (!t) return;
@@ -465,14 +465,15 @@ static void draw_picture(id<MTLTexture> t, const float src[4], const float dst[4
     g.tex = t;
     std::copy_n(src, 4, g.src);
     std::copy_n(dst, 4, g.dst);
+    g.gain = gain;
     [s->encoder setRenderPipelineState:s->game_pipeline];
     draw_shown(s->encoder, false);
   }
 }
 
-void draw_game(const float src[4], const float dst[4]) { draw_picture(efb_color(), src, dst); }
+void draw_game(const float src[4], const float dst[4], float gain) { draw_picture(efb_color(), src, dst, gain); }
 
-void draw_movie(const uint8_t *rgba, int w, int h, const float src[4], const float dst[4]) {
+void draw_movie(const uint8_t *rgba, int w, int h, const float src[4], const float dst[4], float gain) {
   if (!s || !s->encoder || w <= 0 || h <= 0) return;
   static id<MTLTexture> __strong frames[kInFlight];   // one for each picture in flight
   __strong id<MTLTexture> &t = frames[s->slot];
@@ -486,7 +487,7 @@ void draw_movie(const uint8_t *rgba, int w, int h, const float src[4], const flo
     t = [s->device newTextureWithDescriptor:d];
   }
   [t replaceRegion:MTLRegionMake2D(0, 0, (NSUInteger)w, (NSUInteger)h) mipmapLevel:0 withBytes:rgba bytesPerRow:(NSUInteger)w * 4];
-  draw_picture(t, src, dst);
+  draw_picture(t, src, dst, gain);
 }
 
 bool capture(uint64_t &made, int w, int h) {

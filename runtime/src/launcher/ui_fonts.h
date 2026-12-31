@@ -8,7 +8,7 @@ struct ImGuiIO;
 namespace nj::runtime::ui {
 
 // Ajoute (et rend) la police de `latin_path` a la taille `px` avec les glyphes de la langue active. nullptr si le fichier manque.
-ImFont *add_font(ImGuiIO &io, const char *latin_path, float px);
+ImFont *add_font(ImGuiIO &io, const char *latin_path, float px, int index = 0);   // index: font number inside a .ttc
 // La langue active a-t-elle sa police sur cet appareil ? Sinon i18n::init est refait en anglais (a appeler apres init, avant les polices).
 bool language_font_available();
 

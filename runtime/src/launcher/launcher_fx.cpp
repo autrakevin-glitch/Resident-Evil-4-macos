@@ -66,13 +66,15 @@ bool button(const char *label, ImU32 accent, float width, float height) {
     dl->AddRect(p, q, accent, 3.0f, 0, 1.5f);
     // curseur rouge (petit triangle) qui glisse vers le texte au survol
     const float cy = p.y + height * 0.5f, ch = height * 0.20f;
-    const ImVec2 ts = ImGui::CalcTextSize(label);
+    float px = ImGui::GetFontSize();
+    ImVec2 ts = ImGui::CalcTextSize(label);
+    if (const float room = width - height * 1.2f; ts.x > room) { px *= room / ts.x; ts = ImVec2(room, ts.y * room / ts.x); }   // never cut off
     const float tx = p.x + (width - ts.x) * 0.5f;
     const float cx = tx - ch * 2.4f - (1.0f - v) * ch * 1.6f;
     dl->AddTriangleFilled(ImVec2(cx, cy - ch), ImVec2(cx, cy + ch), ImVec2(cx + ch * 1.6f, cy), rgba(196, 48, 38, v));
     const ImU32 txt = rgba(235 + (int)(20 * v), 225 + (int)(27 * v), 205 + (int)(35 * v), 0.78f + 0.22f * v);
-    dl->AddText(ImVec2(tx + 1.5f, cy - ts.y * 0.5f + 1.5f), IM_COL32(0, 0, 0, 200), label);
-    dl->AddText(ImVec2(tx, cy - ts.y * 0.5f), txt, label);
+    dl->AddText(ImGui::GetFont(), px, ImVec2(tx + 1.5f, cy - ts.y * 0.5f + 1.5f), IM_COL32(0, 0, 0, 200), label);
+    dl->AddText(ImGui::GetFont(), px, ImVec2(tx, cy - ts.y * 0.5f), txt, label);
     return pressed;
 }
 

@@ -1,5 +1,6 @@
 // Fenetre, contexte GL, EFB et audio de l'hote (host_video.h).
 #include "host_video.h"
+#include "runtime/brand.h"
 #include "gl_backend.h"
 #include "metal_native.h"
 
@@ -90,7 +91,7 @@ bool open_metal_native(HostVideo &hv, int w, int h, uint32_t flags) {
   if (!metal_native::wanted())
     return false;
   flags = (flags & ~(uint32_t)SDL_WINDOW_OPENGL) | SDL_WINDOW_METAL;
-  hv.window = SDL_CreateWindow("Nightjar", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, w, h, flags);
+  hv.window = SDL_CreateWindow(NJ_APP_NAME, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, w, h, flags);
   if (!hv.window) {
     NJ_ERR << "SDL_CreateWindow : " << SDL_GetError() << "\n";
   } else if (metal_native::open(hv.window)) {
@@ -136,7 +137,7 @@ bool host_video_open(HostVideo &hv) {
     return true;
   }
   std::string why;
-  hv.window = SDL_CreateWindow("Nightjar", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, cfg.window_width,
+  hv.window = SDL_CreateWindow(NJ_APP_NAME, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, cfg.window_width,
                                cfg.window_height, flags);
   if (!hv.window)
     why = std::string("SDL_CreateWindow : ") + SDL_GetError();

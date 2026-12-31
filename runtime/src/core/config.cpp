@@ -16,6 +16,7 @@
 
 #include "runtime/gfx_settings.h"
 #include "input/touch_source.h"
+#include "../launcher/menu_theme.h"
 
 namespace nj::runtime::gfx { extern int g_touch_simple, g_touch_controls, g_touch_anim, g_touch_size, g_touch_lock, g_debug_mode, g_compat_mask; }  // settings_menu.cpp
 namespace nj::runtime {
@@ -202,6 +203,7 @@ void Config::load(const std::string &path) {
   if (auto v = gr["haptics"].value<int64_t>()) g::g_haptics = (int)std::clamp<int64_t>(*v, 0, 2);
   if (auto v = gr["stick_aim"].value<int64_t>()) g::g_stick_aim = (int)std::clamp<int64_t>(*v, 0, 2);
   if (auto v = gr["button_prompts"].value<int64_t>()) g::g_button_prompts = (int)std::clamp<int64_t>(*v, 0, 2);
+  if (auto v = gr["menu_style"].value<std::string>()) g::g_menu_style = nj::rmenu::style_of_id(*v);
   if (auto v = gr["button_style"].value<int64_t>()) g::g_button_style = *v == 2 ? 1 : (int)std::clamp<int64_t>(*v, 0, 4);   // PlayStation retire (13/10)
 
   auto in = t["input"];

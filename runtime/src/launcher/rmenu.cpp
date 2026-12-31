@@ -12,6 +12,7 @@
 #include <string>
 
 #include "imgui_internal.h"
+#include "menu_theme.h"
 
 namespace nj::rmenu {
 
@@ -223,19 +224,7 @@ float twrap(const Ctx &c, ImVec2 p, float w, ImU32 col, const char *t, float siz
     return s.y;
 }
 
-// Majuscules pour le latin simple (les titres du jeu sont en capitales) ; le reste est laisse tel quel.
-const char *upper(const char *t) {
-    static char buf[8][128];
-    static int k = 0;
-    char *o = buf[k = (k + 1) & 7];
-    size_t i = 0;
-    for (; t[i] && i < 126; ++i) {
-        if ((unsigned char)t[i] >= 0x80) { std::snprintf(o, 128, "%s", t); return o; }
-        o[i] = (char)std::toupper((unsigned char)t[i]);
-    }
-    o[i] = 0;
-    return o;
-}
+const char *upper(const char *t) { return upper_case(t); }
 
 void triangle_cursor(const Ctx &c, ImVec2 p, float h) {   // curseur du jeu : petit triangle rouge pointant a droite
     c.dl->AddTriangleFilled(ImVec2(p.x, p.y - h * 0.5f), ImVec2(p.x, p.y + h * 0.5f), ImVec2(p.x + h * 0.8f, p.y), c.sk->red);
@@ -528,7 +517,7 @@ bool draw(std::vector<Category> &cats, State &st, const Skin &sk, Translate tr, 
         int page_to_open = -1;
         const float colw = size.x * 0.44f;
         const float cx[2] = {pos.x + size.x * 0.27f, pos.x + size.x * 0.73f};
-        const char *heads[2] = {tr("The game"), tr("NIGHTJAR")};
+        const char *heads[2] = {tr("The game"), tr("Port")};
         for (int k = 0; k < 2; ++k) {
             if (colv[k].empty()) continue;
             const char *h = upper(heads[k]);
@@ -700,10 +689,13 @@ bool draw(std::vector<Category> &cats, State &st, const Skin &sk, Translate tr, 
                 continue;
             }
             const char *lab = upper(o.label_str.empty() ? tr(o.label) : o.label_str.c_str());
-            const float lw = tw(c, lab, ts);
+            const bool alone = o.kind == Kind::Info && !o.text_fn && !o.text;   // a sentence: it may use the whole line
+            float ls = ts;
+            while (ls > ts * 0.4f && tw(c, lab, ls) > (alone ? size.x - 90.0f * dp : col_x - pos.x - 60.0f * dp)) ls *= 0.96f;
+            const float lw = tw(c, lab, ls), ly = my - ls * 0.55f;
             const ImU32 lc = !en ? sk.off : sel ? on_col : off_col;
-            txt_sh(c, ImVec2(col_x - 22.0f * dp - lw, my - ts * 0.55f), lc, lab, ts);
-            if (sel) triangle_cursor(c, ImVec2(col_x - 22.0f * dp - lw - 30.0f * dp, my), 14.0f * dp);
+            txt_sh(c, ImVec2(alone ? pos.x + (size.x - lw) * 0.5f : col_x - 22.0f * dp - lw, ly), lc, lab, ls);
+            if (sel && !alone) triangle_cursor(c, ImVec2(col_x - 22.0f * dp - lw - 30.0f * dp, my), 14.0f * dp);
             const float vx = col_x + 16.0f * dp, vmax = (sel_prev ? right : right_all) - vx;
             if (tap && io.MousePos.x < col_x) st.row = i;
             if (o.kind == Kind::Toggle) {
@@ -802,8 +794,11 @@ bool draw(std::vector<Category> &cats, State &st, const Skin &sk, Translate tr, 
                     else if (over && io.MouseReleased[1]) { st.row = i; st.cell = k; o.cell_act(k, true); }
                 }
             } else if (o.kind == Kind::Info) {
-                if (o.text_fn) txt_sh(c, ImVec2(vx, my - ts * 0.55f), sk.dim_text, upper(o.text_fn().c_str()), ts);
-                else if (o.text) txt_sh(c, ImVec2(vx, my - ts * 0.55f), sk.dim_text, upper(tr(o.text())), ts);
+                const std::string val = o.text_fn ? o.text_fn() : o.text ? std::string(tr(o.text())) : std::string();
+                const char *t = upper(val.c_str());
+                float s2 = ts;
+                while (s2 > ts * 0.4f && tw(c, t, s2) > vmax) s2 *= 0.96f;
+                txt_sh(c, ImVec2(vx, my - s2 * 0.55f), sk.dim_text, t, s2);
             } else {   // Action
                 const char *t = upper(o.text_fn ? o.text_fn().c_str() : tr(o.text ? o.text() : "Run"));
                 txt_sh(c, ImVec2(vx, my - ts * 0.55f), sel ? sk.cream_hi : sk.dim_text, t, ts);
@@ -842,9 +837,13 @@ bool draw(std::vector<Category> &cats, State &st, const Skin &sk, Translate tr, 
         if (in_page && st.page >= 0 && st.row < (int)cat->options.size()) {
             const Option &o = cat->options[st.row];
             float y = bot + 8.0f * dp;
-            if (o.hint) y += twrap(c, ImVec2(pos.x + size.x * 0.14f, y), size.x * 0.72f, sk.dim_text, tr(o.hint), ts * 0.78f, true) + 4.0f * dp;
-            if (o.warn && o.warn_when && o.value && o.warn_when(*o.value))
-                twrap(c, ImVec2(pos.x + size.x * 0.14f, y), size.x * 0.72f, sk.red, tr(o.warn), ts * 0.78f, true);
+            const bool warned = o.warn && o.warn_when && o.value && o.warn_when(*o.value);
+            const float hw = size.x * 0.72f, hx = pos.x + size.x * 0.14f;
+            float hs = ts * 0.78f;
+            const auto tall = [&](const char *t) { return c.font->CalcTextSizeA(hs, 1e9f, hw, t).y; };
+            while (hs > ts * 0.4f && (o.hint ? tall(tr(o.hint)) : 0.0f) + (warned ? tall(tr(o.warn)) : 0.0f) > desc_h) hs *= 0.95f;
+            if (o.hint) y += twrap(c, ImVec2(hx, y), hw, sk.dim_text, tr(o.hint), hs, true) + 2.0f * dp;
+            if (warned) twrap(c, ImVec2(hx, y), hw, sk.red, tr(o.warn), hs, true);
             const char *cap_text = o.label_str.empty() ? tr(o.label) : o.label_str.c_str();
             const float bar_h = 26.0f * dp, ptop = top + 4.0f * dp + bar_h + 14.0f * dp, pleft = right + 38.0f * dp, pwid = end.x - pleft - 34.0f * dp;
             auto bar = [&] { caption_bar(c, ImVec2(pleft - 8.0f * dp, top + 4.0f * dp), ImVec2(pleft + pwid + 8.0f * dp, top + 4.0f * dp + bar_h), cap_text, ts * 0.8f); };
@@ -923,7 +922,11 @@ bool draw(std::vector<Category> &cats, State &st, const Skin &sk, Translate tr, 
             else quitter = true;
         }
     }
-    hint_bar(c, pos, size, dp, sk.touch);
+    if (sk.touch) hint_bar(c, pos, size, dp, true);
+    else {
+        const Pen pen{dl, {c.font, c.font, c.font}, {sk.cream, sk.cream_hi, sk.dim_text, sk.off, sk.red, sk.line, sk.red}, tr, size, dp, 0.0f};
+        footer(pen, sk, pos.x + 14.0f * dp, pos.y + size.y - 28.0f * dp, sk.keys);
+    }
     return changed;
 }
 

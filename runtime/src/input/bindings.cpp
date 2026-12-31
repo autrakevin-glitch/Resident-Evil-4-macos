@@ -1,4 +1,5 @@
 #include "input/bindings.h"
+#include "runtime/brand.h"
 #include "runtime/log.h"
 
 #include <SDL.h>
@@ -241,7 +242,7 @@ bool write_keymap(const std::string& path, const Keymap& m) {
     {
         std::ofstream f(tmp, std::ios::trunc);
         if (!f) return false;
-        f << "; Nightjar: keyboard and mouse. Change it in the game (F10 > Keyboard and mouse) or here, with the game closed.\n"
+        f << "; " NJ_APP_NAME ": keyboard and mouse. Change it in the game (F10 > Keyboard and mouse) or here, with the game closed.\n"
              "; MB_LEFT, MB_RIGHT, MB_MIDDLE, MB_X1, MB_X2: mouse buttons. MA_WU, MA_WD: wheel. 00000: no key.\n";
         for (int part = 0; part < 2; ++part) {
             f << (part ? "\n###MENUS\n" : "\n###GAMEPLAY\n") << "###KEYBOARD\n";

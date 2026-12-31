@@ -65,6 +65,9 @@ PromptKeys prompt_keys(int b, const Keymap& m, const Situation& s) {
     return out;
 }
 
+static std::atomic<bool> g_keys{true};
+bool prompts_are_keys() { return g_keys.load(std::memory_order_relaxed); }
+
 void prompts_publish(const Keymap& m, Situation s, uint8_t ctx, uint32_t ms) {
     s.ctx = ctx;
     // Automatic: the last device that was used, but not back and forth: two hands on two devices would make the pictures blink.
@@ -74,6 +77,7 @@ void prompts_publish(const Keymap& m, Situation s, uint8_t ctx, uint32_t ms) {
     if (want != kb && ms - since > 700) { kb = want; since = ms; }
     const int mode = gfx::g_button_prompts;
     const bool on = mode == 1 || (mode == 0 && kb);
+    g_keys.store(on, std::memory_order_relaxed);
     for (int b = 0; b < PbCount; ++b) {
         const PromptKeys k = on ? prompt_keys(b, m, s) : PromptKeys{};
         g_count[b].store(0, std::memory_order_release);

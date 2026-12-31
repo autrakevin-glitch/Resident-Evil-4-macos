@@ -27,6 +27,7 @@ void prompts_publish(const Keymap& m, Situation s, uint8_t ctx, uint32_t ms);
 
 // Any thread. prompt_now: the keys for this button, or n = 0 when the buttons of the pad are to be shown.
 PromptKeys prompt_now(int button);
+bool prompts_are_keys();   // for the menus of the port: keys or buttons
 
 // Drawn by us, nothing is taken from anywhere: a picture of w x h units, `scale` pixels per unit, RGBA. Added over what `out` holds.
 void draw_prompt(int button, const PromptKeys& k, uint8_t* out, int stride_px, float x, float y, float w, float h, float scale);

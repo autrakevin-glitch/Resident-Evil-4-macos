@@ -8,6 +8,8 @@
 #include <string_view>
 #include <unordered_map>
 
+#include "runtime/brand.h"
+
 #if defined(_WIN32)
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
@@ -87,7 +89,7 @@ void init(const char *choice) {
     g_active = k;
 }
 
-const char *tr(const char *en) {
+static const char *find(const char *en) {
     if (!en || !*en || g_active == 0) return en;
     const auto it = g_index.find(std::string_view(en));
     const char *t = it == g_index.end() ? nullptr : kLangs[g_active].table[it->second];
@@ -99,6 +101,19 @@ const char *tr(const char *en) {
         for (const Extra &x : kExtra)
             if (!std::strcmp(x.en, en)) return x.es;
     return en;
+}
+
+// {app} in a text is the name of the port (runtime/brand.h).
+const char *tr(const char *en) {
+    const char *t = find(en);
+    if (!t || !std::strstr(t, "{app}")) return t;
+    static std::unordered_map<std::string, std::string> named;
+    std::string &out = named[t];
+    if (out.empty()) {
+        out = t;
+        for (size_t at; (at = out.find("{app}")) != std::string::npos;) out.replace(at, 5, NJ_APP_NAME);
+    }
+    return out.c_str();
 }
 
 const char *code() { return kLangs[g_active].code; }

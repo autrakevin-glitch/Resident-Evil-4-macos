@@ -1,4 +1,7 @@
 #include "runtime/mods.h"
+#include "runtime/brand.h"
+#include "runtime/gfx_settings.h"
+#include "menu_theme.h"
 #include "launcher/launcher.h"
 #include "runtime/log.h"
 
@@ -97,6 +100,7 @@ std::string json_string(const std::string &body, const char *key) {
 // Sans reponse valable des deux, la version est Â« invÃ©rifiable Â» : on passe quand meme (13/10, jeu
 // hors ligne avec le laissez-passer Discord de la version, discord_auth.cpp).
 void check_version(VersionState *st) {
+    if (!*kRepo) { st->result = Version::Unverifiable; return; }   // nobody publishes versions of this port: straight on, no network
     std::string latest;
     int status = 0;
     std::string body;
@@ -205,11 +209,27 @@ const ImU32 kDiscord = IM_COL32(88, 101, 242, 255);
 constexpr const char *kVirusTotalUrl = "https://github.com/st4rwhx/Resident-Evil-4-Native-Port/blob/main/VERIFY.md";
 
 ImFont *g_body = nullptr, *g_title = nullptr, *g_small = nullptr;
+const nj::rmenu::Theme *g_look = nullptr;   // the look chosen in F10 (menu_theme.h); nullptr: Classic
+nj::rmenu::Fonts g_look_fonts;
+nj::rmenu::Box g_side;                      // where that look wants the texts and the buttons
+
+nj::rmenu::Pen look_pen(ImVec2 size, float t) {
+    return {ImGui::GetWindowDrawList(), g_look_fonts, g_look->palette(), nj::runtime::i18n::tr, size, std::max(1.0f, size.y / 450.0f), t};
+}
 
 void load_fonts(float px) {
     ImGuiIO &io = ImGui::GetIO();
     nj::runtime::i18n::init(nj::runtime::Config::get().ui_language.c_str());   // langue de l'appareil ou choix du menu
     if (!nj::runtime::ui::language_font_available()) nj::runtime::i18n::init("en");   // pas de police CJK ici : anglais
+    const int style = nj::runtime::gfx::g_menu_style;
+    g_look_fonts = nj::rmenu::theme_fonts(io, style, px);
+    g_look = g_look_fonts.text ? nj::rmenu::theme(style) : nullptr;
+    if (g_look) {
+        g_body = g_look_fonts.text;
+        g_title = g_look_fonts.title;
+        g_small = nj::rmenu::theme_fonts(io, style, px * 0.78f).text;
+        return;
+    }
     const char *candidates[][2] = {
 #if defined(_WIN32)
         {"C:/Windows/Fonts/segoeui.ttf", "C:/Windows/Fonts/segoeuib.ttf"},
@@ -217,6 +237,7 @@ void load_fonts(float px) {
         {"/system/fonts/Roboto-Regular.ttf", "/system/fonts/Roboto-Bold.ttf"},
 #elif defined(__APPLE__)
         // polices du systeme iOS (celles qui existent sur l'appareil sont prises, les autres sautees)
+        {"/System/Library/Fonts/HelveticaNeue.ttc", "/System/Library/Fonts/HelveticaNeue.ttc"},   // macOS
         {"/System/Library/Fonts/Core/SFUI.ttf", "/System/Library/Fonts/Core/SFUI.ttf"},
         {"/System/Library/Fonts/Core/HelveticaNeue.ttc", "/System/Library/Fonts/Core/HelveticaNeue.ttc"},
         {"/System/Library/Fonts/Core/Avenir.ttc", "/System/Library/Fonts/Core/Avenir.ttc"},
@@ -238,9 +259,10 @@ void load_fonts(float px) {
 }
 
 void centered_text(ImFont *font, ImU32 col, const char *text, float wrap) {
+    text = nj::runtime::i18n::tr(text);
     ImGui::PushFont(font);
     ImGui::PushStyleColor(ImGuiCol_Text, col);
-    const float avail = ImGui::GetContentRegionAvail().x;
+    const float avail = g_look ? g_side.w() : ImGui::GetContentRegionAvail().x;
     const float w = std::min(wrap, avail);
     // Ligne par ligne pour centrer un texte qui passe a la ligne
     const char *s = text;
@@ -252,7 +274,7 @@ void centered_text(ImFont *font, ImU32 col, const char *text, float wrap) {
         const char *brk = font->CalcWordWrapPosition(ImGui::GetFontSize(), s, end, w);
         if (brk == s) brk = s + 1;
         const ImVec2 sz = ImGui::CalcTextSize(s, brk);
-        ImGui::SetCursorPosX(ImGui::GetCursorPosX() + (avail - sz.x) * 0.5f);
+        ImGui::SetCursorPosX(g_look ? g_side.x0 : ImGui::GetCursorPosX() + (avail - sz.x) * 0.5f);
         ImGui::TextUnformatted(s, brk);
         s = brk;
         while (s < end && (*s == ' ' || *s == '\n')) ++s;
@@ -263,6 +285,20 @@ void centered_text(ImFont *font, ImU32 col, const char *text, float wrap) {
 
 bool big_button(const char *label, ImU32 col, ImU32 hover, float width) {
     (void)hover;   // la surbrillance rouge est geree par fx::button
+    label = nj::runtime::i18n::tr(label);
+    if (g_look) {
+        const float w = std::min(width, g_side.w()), h = ImGui::GetFontSize() * 1.9f;
+        ImGui::SetCursorPosX(g_side.x0);
+        const ImVec2 a = ImGui::GetCursorScreenPos();
+        const bool hit = ImGui::InvisibleButton(label, ImVec2(w, h)), over = ImGui::IsItemHovered();
+        const nj::rmenu::Pen p = look_pen(ImGui::GetIO().DisplaySize, 0.0f);
+        const nj::rmenu::Box b{a.x, a.y, a.x + w, a.y + h};
+        p.dl->AddRectFilled(a, ImVec2(b.x1, b.y1), IM_COL32(8, 9, 10, 190));
+        g_look->row(p, b, over, over);
+        p.dl->AddRectFilled(a, ImVec2(b.x0 + 1.5f * p.dp, b.y1), over ? p.c.accent : p.c.line);
+        p.fit(g_body, ImGui::GetFontSize(), {b.x0 + 9.0f * p.dp, b.y0, b.x1 - 9.0f * p.dp, b.y1}, over ? p.c.on : p.c.text, label);
+        return hit;
+    }
     return fx::button(label, col, width, ImGui::GetFontSize() * 2.3f);
 }
 
@@ -331,11 +367,10 @@ bool run(SDL_Window *window, std::string &game_dir, std::string &disc_image, std
     // Statiques : les fils detaches peuvent finir apres la fermeture du lanceur.
     static VersionState version;
     version.result = Version::Checking;
-    std::thread(check_version, &version).detach();
     static DiscState disc, disc2;
     const std::string gdir = (std::filesystem::path(host::data_dir()) / "game").string();
 
-    enum class Screen { Version, Welcome, Disc } screen = Screen::Version;
+    enum class Screen { Version, Welcome, Disc } screen = Screen::Disc;   // no check of versions: nobody publishes versions of this port
     bool quit = false, finished = false, picking = false, tried_saved = false, tried_saved2 = false;
     bool without2 = false;   // disque de developpement seul : jouer sans le disque 2 (pas d'ile)
     int picking_disc = 1;
@@ -382,17 +417,29 @@ bool run(SDL_Window *window, std::string &game_dir, std::string &disc_image, std
                          ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoBringToFrontOnFocus);
 
         const float W = io.DisplaySize.x, H = io.DisplaySize.y;
+        if (g_look) {
+            const nj::rmenu::Pen pen = look_pen(io.DisplaySize, t);
+            nj::rmenu::StartScreen s;
+            s.title = NJ_APP_NAME_CAPS;
+            s.sub = TXT(NJ_APP_SUBTITLE);
+            s.notice = TXT("Unofficial fan project, not affiliated with Capcom. Requires your own game disc.");
+            g_look->start(pen, s);
+            g_side = g_look->start_column(pen);
+        } else {
         fx::background(ImGui::GetWindowDrawList(), io.DisplaySize, t);   // brume, braises, vignette
         fx::title_glow(ImGui::GetWindowDrawList(), ImVec2(W * 0.5f, H * 0.12f), H * 0.30f, t);
+        }
         const float col = std::min(W * 0.86f, ImGui::GetFontSize() * 26.0f);
         const float btn = std::min(col, ImGui::GetFontSize() * 15.0f);
 
         // bandeau du titre
-        ImGui::SetCursorPosY(H * 0.07f);
-        centered_text(g_title, kRed, N_("NIGHTJAR"), col);
-        centered_text(g_small, kMuted, N_("by Ayano"), col);
+        ImGui::SetCursorPosY(g_look ? g_side.y0 : H * 0.07f);
+        if (!g_look) {
+        centered_text(g_title, kRed, NJ_APP_NAME_CAPS, col);
+        centered_text(g_small, kMuted, TXT(NJ_APP_SUBTITLE), col);
         // Mention obligatoire (docs/SECURITE_ET_JURIDIQUE.md, 4.5) : sur chaque ecran du lanceur.
         centered_text(g_small, kMuted, N_("Unofficial fan project, not affiliated with Capcom. Requires your own game disc."), col);
+        }
         {   // installation d'un mod depose sur la fenetre
             std::string iname, imsg;
             float frac = 0.0f;
@@ -407,7 +454,7 @@ bool run(SDL_Window *window, std::string &game_dir, std::string &disc_image, std
         }
         ImGui::Dummy(ImVec2(0, H * 0.02f));
         const float header_end = ImGui::GetCursorPosY();
-        auto place = [&](float y) { ImGui::SetCursorPosY(std::max(y, header_end)); };
+        auto place = [&](float y) { ImGui::SetCursorPosY(g_look ? header_end : std::max(y, header_end)); };
 
         if (screen == Screen::Version) {
             const Version v = version.result.load();
@@ -437,14 +484,14 @@ bool run(SDL_Window *window, std::string &game_dir, std::string &disc_image, std
                 if (big_button(N_("Join the Discord server"), kDiscord, kDiscord, btn)) open_url(kDiscordUrl);
                 ImGui::Dummy(ImVec2(0, H * 0.02f));
                 centered_text(g_small, kMuted,
-                              N_("To contact support or for any help, join the Discord server: discord.gg/AXAzExECSv"),
+                              N_("To contact support or for any help, join the Discord server"),
                               col);
             } else {  // Unverifiable
                 place(H * 0.28f);
                 centered_text(g_body, kText, N_("Couldn't check for updates."), col);
                 ImGui::Dummy(ImVec2(0, H * 0.015f));
                 centered_text(g_small, kMuted,
-                              N_("Nightjar needs an internet connection to make sure you are running the latest version. Check your connection and try again."),
+                              N_("{app} needs an internet connection to make sure you are running the latest version. Check your connection and try again."),
                               col);
                 ImGui::Dummy(ImVec2(0, H * 0.05f));
                 if (big_button(N_("Retry"), kRed, kRedHi, btn)) {
@@ -502,7 +549,7 @@ bool run(SDL_Window *window, std::string &game_dir, std::string &disc_image, std
                 if (big_button(N_("Cancel"), kDiscord, kDiscord, btn)) account.cancel = true;
 #endif
             } else if (a == A::NotMember) {
-                centered_text(g_body, kText, (who + " is not on the Nightjar Discord server yet.").c_str(), col);
+                centered_text(g_body, kText, (who + " is not on the " NJ_APP_NAME " Discord server yet.").c_str(), col);
                 ImGui::Dummy(ImVec2(0, H * 0.015f));
                 centered_text(g_small, kMuted, N_("Join the server, then check again."), col);
                 ImGui::Dummy(ImVec2(0, H * 0.04f));
@@ -512,7 +559,7 @@ bool run(SDL_Window *window, std::string &game_dir, std::string &disc_image, std
                 ImGui::Dummy(ImVec2(0, H * 0.02f));
                 if (big_button(N_("Use another account"), kDiscord, kDiscord, btn)) other_account();
             } else if (a == A::NoRole) {
-                centered_text(g_body, kText, (who + " needs the Member role on the Nightjar server.").c_str(), col);
+                centered_text(g_body, kText, (who + " needs the Member role on the " NJ_APP_NAME " server.").c_str(), col);
                 ImGui::Dummy(ImVec2(0, H * 0.015f));
                 centered_text(g_small, kMuted, N_("Verify yourself on the server to get it, then check again."), col);
                 ImGui::Dummy(ImVec2(0, H * 0.04f));
@@ -564,7 +611,7 @@ bool run(SDL_Window *window, std::string &game_dir, std::string &disc_image, std
 
                 ImGui::TextColored(ImColor(235, 75, 75), "%s", TXT("[!] PRIVACY: NO SERVERS OF OURS, NO DATABASES"));
                 ImGui::TextWrapped("%s", TXT("- We run no server and no database: there is nowhere on our side to store your data."));
-                ImGui::TextWrapped("%s", TXT("- Official Discord Login: direct authentication. Nightjar never sees or stores your password."));
+                ImGui::TextWrapped("%s", TXT("- Official Discord Login: direct authentication. {app} never sees or stores your password."));
                 ImGui::TextWrapped("%s", TXT("- Hashes and VirusTotal scans of each release: Verify button below. Network: discord.com (sign-in) and github.com (public version file), nothing else."));
                 ImGui::Dummy(ImVec2(0, 3));
 
@@ -632,15 +679,15 @@ bool run(SDL_Window *window, std::string &game_dir, std::string &disc_image, std
                 if (ImGui::BeginPopupModal(faq_id, &modal_open, ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoResize)) {
                     ImGui::PushFont(g_small);
                     ImGui::TextColored(ImColor(235, 75, 75), "%s", TXT("1. What is this authentication?"));
-                    ImGui::TextWrapped("%s", TXT("Nightjar is in closed beta hardware testing. Official Discord login ensures testing stays within our community group without managing any private accounts or passwords."));
+                    ImGui::TextWrapped("%s", TXT("{app} is in closed beta hardware testing. Official Discord login ensures testing stays within our community group without managing any private accounts or passwords."));
                     ImGui::Dummy(ImVec2(0, 4));
 
-                    ImGui::TextColored(ImColor(235, 75, 75), "%s", TXT("2. Does Nightjar collect or send personal data?"));
+                    ImGui::TextColored(ImColor(235, 75, 75), "%s", TXT("2. Does {app} collect or send personal data?"));
                     ImGui::TextWrapped("%s", TXT("NO. We run no server and no tracking database. The token only verifies server membership and stays on your device. In-game crash reports are only sent when YOU press [Settings -> Report]."));
                     ImGui::Dummy(ImVec2(0, 4));
 
                     ImGui::TextColored(ImColor(235, 75, 75), "%s", TXT("3. Is there any malware or spyware?"));
-                    ImGui::TextWrapped("%s", TXT("No known malware: the hash and VirusTotal scan of each release are listed behind the Verify button. Nightjar is a native solo fan port. Dump your own original game disc to play."));
+                    ImGui::TextWrapped("%s", TXT("No known malware: the hash and VirusTotal scan of each release are listed behind the Verify button. {app} is a native solo fan port. Dump your own original game disc to play."));
                     ImGui::Dummy(ImVec2(0, 4));
 
                     ImGui::TextColored(ImColor(235, 75, 75), "%s", TXT("4. Will the full release require Discord?"));
@@ -654,17 +701,15 @@ bool run(SDL_Window *window, std::string &game_dir, std::string &disc_image, std
                 }
             }
         } else {  // Disc
-            {
-                ImGui::SetCursorPosY(H * 0.94f);
-                centered_text(g_small, kMuted, N_("Join our community for help & support: discord.gg/AXAzExECSv"), col);
-            }
             const float r = std::min(W, H) * 0.14f;
-            const float disc_top = std::max(H * 0.2f, header_end);
+            const float disc_top = g_look ? header_end : std::max(H * 0.2f, header_end);
             ImGui::SetCursorPosY(disc_top);
             ImGui::Dummy(ImVec2(0, 0));
             const ImVec2 wp = ImGui::GetWindowPos();
-            spinning_disc(ImVec2(wp.x + W * 0.5f, wp.y + disc_top + r), r, t);
-            ImGui::SetCursorPosY(disc_top + r * 2.0f + H * 0.04f);
+            if (!g_look) {
+                spinning_disc(ImVec2(wp.x + W * 0.5f, wp.y + disc_top + r), r, t);
+                ImGui::SetCursorPosY(disc_top + r * 2.0f + H * 0.04f);
+            }
 
             if (!tried_saved) {
                 tried_saved = true;

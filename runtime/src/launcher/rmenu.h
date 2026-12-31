@@ -105,6 +105,7 @@ struct Skin {
     Tex g_stick, g_lr, g_orb, g_a, g_r, g_b, g_y, g_start;   // g_orb = bouton X ; g_lr = gachette L   // pictos de boutons du jeu (24x24)
     // Apercu des reglages : image du jeu a l'ouverture du menu et image en direct (captures de l'ecran, a l'envers comme OpenGL les lit).
     Tex shot_before, shot_live;
+    bool keys = false;          // the last device was the keyboard or the mouse
     bool touch = false;         // dernier appareil = doigt : l'aide du bas parle de toucher
 };
 

@@ -1,6 +1,7 @@
 // Menu des parametres video (F10) : resolution de la fenetre, plein ecran, resolution interne,
 // synchro verticale. Les choix s'appliquent tout de suite et s'enregistrent dans config.toml.
 #include "runtime/native/native_core.h"   // pause du jeu natif quand le menu s'ouvre
+#include "runtime/brand.h"
 #include "runtime/mods.h"
 #include "runtime/saves.h"
 #include "runtime/report.h"
@@ -14,6 +15,8 @@
 #include "ui_fonts.h"
 #include "previews.h"
 #include "rmenu.h"
+#include "menu_theme.h"
+#include "input/button_prompts.h"
 #include "input/shoulder_camera.h"
 #include "keys_page.h"
 #include "input/keymap_state.h"
@@ -95,6 +98,7 @@ int g_button_style = 0;
 #endif
 int g_controller_layout = 3;
 int g_button_prompts = 0;
+int g_menu_style = 0;
 int g_touch_style = 2;   // boutons Or (Nightjar) par defaut (18/11, choix de l'utilisateur ; 1 = pierre, 0 = classique)
 int g_touch_opacity = 80;
 int g_touch_action = 0;
@@ -279,6 +283,7 @@ void save_config(SDL_Window *window) {
         {"uhd_case_models", g_uhd_case_models ? "true" : "false"},
         {"button_style", std::to_string(g_button_style)},
         {"button_prompts", std::to_string(g_button_prompts)},
+        {"menu_style", std::string("\"") + nj::rmenu::style_id(g_menu_style) + "\""},
         {"controller_layout", std::to_string(g_controller_layout)},
         {"touch_style", std::to_string(g_touch_style)},
         {"touch_opacity", std::to_string(g_touch_opacity)},
@@ -366,6 +371,8 @@ void save_config(SDL_Window *window) {
     NJ_PRINTF("[Parametres] enregistres dans %s\n", g_config_path.c_str());
 }
 
+constexpr int kMaxStyles = 8;
+nj::rmenu::Fonts g_fonts[kMaxStyles];   // of each look; empty: that look cannot be used here
 ImFont *g_serif = nullptr;   // serif des menus style RE4 (nullptr : police par defaut)
 
 void init_imgui(SDL_Window *window) {
@@ -453,6 +460,7 @@ void init_imgui(SDL_Window *window) {
         c.SizePixels = px;
         io.Fonts->AddFontDefault(&c);
     }
+    for (int i = 0; i < nj::rmenu::style_count() && i < kMaxStyles; ++i) g_fonts[i] = nj::rmenu::theme_fonts(io, i, px);
     nj::ui_gpu::imgui_init(window);
     if (prev) ImGui::SetCurrentContext(prev);
 }
@@ -508,7 +516,6 @@ void menu_event(const void *ev) {
         ImGuiContext *prev = ImGui::GetCurrentContext();
         ImGui::SetCurrentContext(g_ctx);
         ImGui_ImplSDL2_ProcessEvent(&e);
-        if (e.type == SDL_KEYDOWN && e.key.keysym.scancode == SDL_SCANCODE_ESCAPE) set_open(false);
         ImGui::SetCurrentContext(prev);
     }
 }
@@ -819,7 +826,7 @@ void re4_page_mods(rm::Category &c) {
         c.options.push_back(page_action(TXT("Install mod..."), [] {
             const std::string p = nj::mods::pick_mod_file();
             if (!p.empty()) nj::mods::install_async(p);
-        }, TXT("Or drag a .njmod file onto the Nightjar window.")));
+        }, TXT("Or drag a .njmod file onto the {app} window.")));
         c.options.push_back(page_action(TXT("Open mods folder"), [] {
             std::error_code ec;
             std::filesystem::create_directories(std::filesystem::u8path(nj::mods::mods_dir()), ec);
@@ -970,7 +977,7 @@ void re4_page_saves(rm::Category &c) {
     }
     if (!any) c.options.push_back(page_info(s_card_status.empty() ? TXT("No Resident Evil 4 save yet.") : s_card_status));
     if (others) { char b[80]; std::snprintf(b, sizeof b, TXT("%d other file(s) on the card."), others); c.options.push_back(page_info(b)); }
-    if (const int n = nj::saves::pending_count()) { char b[120]; std::snprintf(b, sizeof b, TXT("%d file(s) will be imported the next time you start Nightjar."), n); c.options.push_back(page_info(b)); }
+    if (const int n = nj::saves::pending_count()) { char b[120]; std::snprintf(b, sizeof b, TXT("%d file(s) will be imported the next time you start {app}."), n); c.options.push_back(page_info(b)); }
     if (!s_offer.empty()) {
         { char fb[240]; std::snprintf(fb, sizeof fb, TXT("Found in %s:"), s_offer_from.c_str()); c.options.push_back(page_info(fb)); }
         bool other_region = false;
@@ -1003,7 +1010,7 @@ void re4_page_saves(rm::Category &c) {
             std::string err;
             if (files.empty()) { s_save_msg = TXT("Nothing to import."); s_save_ok = false; }
             else if (nj::saves::queue_import(files, err)) {
-                s_save_msg = TXT("Ready: restart Nightjar to load the imported save(s).");
+                s_save_msg = TXT("Ready: restart {app} to load the imported save(s).");
                 s_save_ok = true;
                 nj::report::add("Saves: " + std::to_string(files.size()) + " file(s) queued for import");
             } else { s_save_msg = tr_fmt(N_("Import: %s."), err); s_save_ok = false; }
@@ -1014,15 +1021,15 @@ void re4_page_saves(rm::Category &c) {
     if (!s_importing && !s_exporting) {
         c.options.push_back(page_action(TXT("Import save..."), [] { s_importing = true; host::import_begin(); },
 #ifdef NJ_MOBILE
-                                        TXT("Export your saves before uninstalling Nightjar: uninstalling deletes them.")));
+                                        TXT("Export your saves before uninstalling {app}: uninstalling deletes them.")));
 #else
-                                        TXT("You can also drag a .gci or .raw save onto the Nightjar window.")));
+                                        TXT("You can also drag a .gci or .raw save onto the {app} window.")));
 #endif
         c.options.push_back(page_action(TXT("Export saves"), [] {
 #ifdef NJ_MOBILE
             char name[64];
             const std::time_t t = std::time(nullptr);
-            std::strftime(name, sizeof name, "Nightjar-saves-%Y%m%d.raw", std::localtime(&t));
+            std::strftime(name, sizeof name, NJ_APP_SLUG "-saves-%Y%m%d.raw", std::localtime(&t));
             s_exporting = true;
             host::export_begin(nj::saves::card_path(), name);
 #else
@@ -1077,17 +1084,17 @@ void re4_page_report(rm::Category &c) {
         rep = nj::report::build(st);
     }
     if (!rep.crash.empty()) { char b[300]; std::snprintf(b, sizeof b, TXT("Last session crashed: %s"), rep.crash.c_str()); c.options.push_back(page_info(b)); }
-    c.options.push_back(page_action(TXT("Copy short report"), [&] { SDL_SetClipboardText(rep.brief.c_str()); msg = TXT("Copied: paste it in #re4-native-help."); },
-                                    TXT("Having a problem? Send this report in #re4-native-help.")));
-    c.options.push_back(page_action(TXT("Copy full report"), [&] { SDL_SetClipboardText(rep.full.c_str()); msg = TXT("Copied (long reports become a .txt file in Discord)."); },
-                                    TXT("No personal data: no Discord name, no password. The attached journal is encrypted.")));
+    c.options.push_back(page_action(TXT("Copy short report"), [&] { SDL_SetClipboardText(rep.brief.c_str()); msg = TXT("Copied: paste it in a new issue on the GitHub page."); },
+                                    TXT("Having a problem? Send this report in a new issue on the GitHub page.")));
+    c.options.push_back(page_action(TXT("Copy full report"), [&] { SDL_SetClipboardText(rep.full.c_str()); msg = TXT("Copied."); },
+                                    TXT("No personal data: no name, no password. The attached journal is encrypted.")));
 #ifdef NJ_MOBILE
     c.options.push_back(page_action(TXT("Share"), [&] { msg = host::share(rep.full, nj::report::attachments()) ? "" : "Can't open the share menu."; }));
 #else
     c.options.push_back(page_action(TXT("Open folder"), [&] { host::open_folder(nj::report::folder()); msg = TXT("Attach plantage.txt and the newest file in journal/ to your message."); }));
 #endif
     c.options.push_back(page_action(TXT("Invite a friend"), [&] {
-        const std::string inv = "Nightjar: Resident Evil 4 on PC and Android (you need your own game disc). Join the Discord: https://discord.gg/AXAzExECSv";
+        const std::string inv = NJ_APP_NAME ": " NJ_APP_SUBTITLE " of Resident Evil 4 (you need your own game disc). " NJ_APP_URL;
 #ifdef NJ_MOBILE
         msg = host::share(inv, std::vector<std::string>{}) ? "" : "Can't open the share menu.";
 #else
@@ -1100,6 +1107,67 @@ void re4_page_report(rm::Category &c) {
     std::string line;
     int n = 0;
     while (std::getline(is, line) && n++ < 8) c.options.push_back(page_info(line));
+}
+}  // namespace
+
+namespace {
+// Colours and font of what the pages, the previews and the questions draw themselves.
+void dress(rm::Skin &sk, const rm::Theme *look) {
+    const rm::Skin plain;
+    if (!look) {
+        sk.font = g_serif;
+        sk.bg_col = plain.bg_col; sk.panel_col = plain.panel_col; sk.panel_hi = plain.panel_hi; sk.line = plain.line; sk.cream = plain.cream;
+        sk.cream_hi = plain.cream_hi; sk.dim_text = plain.dim_text; sk.dim = plain.dim; sk.red = plain.red; sk.title = plain.title; sk.off = plain.off;
+        return;
+    }
+    const rm::Palette c = look->palette();
+    sk.font = g_fonts[g_menu_style].text;
+    sk.bg_col = IM_COL32(12, 13, 14, 255); sk.panel_col = IM_COL32(24, 26, 27, 255); sk.panel_hi = IM_COL32(52, 55, 56, 255);
+    sk.line = IM_COL32(84, 88, 88, 255); sk.cream = c.text; sk.cream_hi = c.on; sk.dim_text = sk.dim = c.dim; sk.red = sk.title = c.accent; sk.off = c.off;
+}
+
+rm::Category credits_page() {
+    rm::Category c;
+    c.label = "Credits";
+    c.glyph = rm::kGlyphFlag;
+    static const char *const who[][2] = {
+        {N_("Original port"), "Nightjar - Ayano, st4rwhx"},   // the program says one name, its page the other
+        {N_("Decompilation"), "adonis-singh"},
+        {N_("Animations"), "Quaternius (Universal Animation Library, CC0)"},
+        {N_("HD textures"), "Resident Evil 4 HD Project - Albert Marin, Cris Morales"},
+        {N_("HD textures on GameCube"), "SpiderCop"},
+        {N_("Libraries"), "SDL2, Dear ImGui, toml++, Zstandard"}};
+    for (const auto &w : who) c.options.push_back(page_info(TXT(w[0]), w[1]));
+    c.options.push_back(page_info(TXT("Resident Evil 4 belongs to Capcom. This is a fan project and has nothing to do with them.")));
+    return c;
+}
+
+// The same pages in eight sections, for the looks that show everything on one screen. What has no place of its own goes to Controls.
+std::vector<rm::Category> sections_of(std::vector<rm::Category> cats) {
+    static const char *const names[] = {"Game", "Display", "Graphics", "Controls", "Aim", "Mods", "Textures", "Saves"};
+    static const struct { const char *page; int section; } places[] = {
+        {"Retry or load", 0}, {"Wardrobe", 0}, {"Brightness adjust", 0}, {"Audio setup", 0}, {"Report", 0}, {"Credits", 0}, {"Display", 1}, {"Graphics", 2},
+        {"Keyboard and mouse", 3}, {"Controller setup", 3}, {"Aim and Wii controls", 4}, {"Mods", 5}, {"Textures", 6}, {"Saves", 7}};
+    std::vector<rm::Category> out(std::size(names));
+    for (size_t i = 0; i < out.size(); ++i) out[i].label = names[i];
+    const auto pour = [&](rm::Category &c, int s) {
+        std::vector<rm::Option> &to = out[(size_t)s].options;
+        if (s == 0 || s == 3) {   // several pages in one section: each with its heading
+            rm::Option h;
+            h.kind = rm::Kind::Title;
+            h.label = c.label;
+            to.push_back(h);
+        }
+        to.insert(to.end(), std::make_move_iterator(c.options.begin()), std::make_move_iterator(c.options.end()));
+        c.options.clear();
+    };
+    for (const auto &pl : places)
+        for (auto &c : cats)
+            if (std::strcmp(c.label, pl.page) == 0) pour(c, pl.section);
+    for (auto &c : cats)
+        if (!c.options.empty()) pour(c, 3);
+    out.erase(std::remove_if(out.begin(), out.end(), [](const rm::Category &c) { return c.options.empty(); }), out.end());
+    return out;
 }
 }  // namespace
 
@@ -1142,7 +1210,7 @@ void menu_frame(SDL_Window *window) {
     }
     ImGui::SetNextWindowBgAlpha(0.97f);
     char wtitle[96];   // ### : l'identite de la fenetre ne change pas avec la langue
-    std::snprintf(wtitle, sizeof wtitle, "NIGHTJAR  -  %s###nightjar_settings", TXT("Settings"));
+    std::snprintf(wtitle, sizeof wtitle, NJ_APP_NAME_CAPS "  -  %s###nightjar_settings", TXT("Settings"));
     if (re4) {
         ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
         ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
@@ -1162,7 +1230,9 @@ void menu_frame(SDL_Window *window) {
         namespace i18n = nj::runtime::i18n;
         build_skin_textures();
         static rm::State rst;
-        g_skin.font = g_serif;
+        const rm::Theme *look = g_fonts[g_menu_style].text ? rm::theme(g_menu_style) : nullptr;   // nullptr: Classic
+        static bool was_classic = true;
+        dress(g_skin, look);
         if (g_open_frames == 1) { rst.page = -1; rst.row = 0; rst.scroll = 0.0f; rst.velocity = 0.0f; }
         g_skin.touch = false;
 #ifdef NJ_MOBILE
@@ -1226,6 +1296,10 @@ void menu_frame(SDL_Window *window) {
             }
 #ifndef NJ_MOBILE
             {
+                static std::vector<const char *> looks;
+                looks.clear();
+                for (int i = 0; i < rm::style_count(); ++i) looks.push_back(rm::style_name(i));
+                choice(c, "Menu style", g_menu_style, looks.data(), nullptr, (int)looks.size(), "The look of this menu and of the start screen. Changes at once.");
                 static const char *const dm_names[] = {N_("Windowed"), N_("Fullscreen")};
                 choice(c, "Display mode", m_fs, dm_names, nullptr, 2, "Window or full screen.");
                 c.options.back().on_change = re4_apply_fullscreen;
@@ -1253,7 +1327,7 @@ void menu_frame(SDL_Window *window) {
                 ir_names.clear();
                 for (int sIdx = 0; sIdx <= kMaxScale; ++sIdx) {
                     char b[96];
-                    if (sIdx == 0) std::snprintf(b, sizeof b, "Native (%dx, %dx%d)", native_scale(dw, dh), kEfbW * native_scale(dw, dh), kEfbH * native_scale(dw, dh));
+                    if (sIdx == 0) std::snprintf(b, sizeof b, TXT("Native (%dx, %dx%d)"), native_scale(dw, dh), kEfbW * native_scale(dw, dh), kEfbH * native_scale(dw, dh));
                     else std::snprintf(b, sizeof b, "%dx (%dx%d)%s", sIdx, kEfbW * sIdx, kEfbH * sIdx, sIdx == 1 ? " GameCube" : "");
                     ir_labels.push_back(b);
                 }
@@ -1319,11 +1393,11 @@ void menu_frame(SDL_Window *window) {
         {   // menu titre de Nightjar (18/11) : visibles dans Affichage ; effet au prochain lancement du jeu
             for (auto &cc : cats) {
                 if (std::strcmp(cc.label, "Display") != 0) continue;
-                static const char *const tm_names[] = {N_("Original (GameCube)"), N_("Nightjar")};
+                static const char *const tm_names[] = {N_("Original (GameCube)"), N_("{app}")};
                 static const int tm_values[] = {0, 1};
                 rm::Option o;
                 o.label = "Title menu"; o.kind = rm::Kind::Choice; o.value = &g_title_menu; o.names = tm_names; o.values = tm_values; o.n = 2;
-                o.hint = "Nightjar: Continue in one tap, saves with a picture of where you were. Original: the game's own title menu. Takes effect on the next launch.";
+                o.hint = "{app}: Continue in one tap, saves with a picture of where you were. Original: the game's own title menu. Takes effect on the next launch.";
                 cc.options.push_back(o);
                 static const char *const ts_names[] = {N_("Live scene"), N_("Picture")};
                 static const int ts_values[] = {1, 0};
@@ -1382,7 +1456,7 @@ void menu_frame(SDL_Window *window) {
             static const char *const bt_names[] = {N_("GameCube"), N_("Xbox"), N_("Keyboard / mouse"), N_("Mobile (touch)")};
             static const int bt_values[] = {0, 1, 3, 4};
             choice(c, "Button icons", g_button_style, bt_names, bt_values, 4, "Which buttons the game shows in its messages (\"Press A\"...).");
-            static const char *const ts_names[] = {N_("Stone (RE4 HUD)"), N_("Gold (Nightjar)"), N_("Classic")};
+            static const char *const ts_names[] = {N_("Stone (RE4 HUD)"), N_("Gold ({app})"), N_("Classic")};
             static const int ts_values[] = {1, 2, 0};
             choice(c, "Button look", g_touch_style, ts_names, ts_values, 3, "Look of the on-screen buttons.");
             slider(c, "Opacity", g_touch_opacity, 20, 100, 5, "Lower = you see more of the game behind the buttons.");
@@ -1553,7 +1627,7 @@ void menu_frame(SDL_Window *window) {
                 static double reset_armed = 0.0;
                 rm::Option o;
                 o.label = "Game reset"; o.kind = rm::Kind::Action; o.enabled = game_ready;
-                o.text_fn = [] { return std::string(ImGui::GetTime() < reset_armed ? TXT("Tap again to confirm") : TXT("Run")); };
+                o.text_fn = [] { return std::string(ImGui::GetTime() < reset_armed ? TXT("Tap again to confirm") : TXT("Restart")); };
                 o.run_fn = [] {
                     if (ImGui::GetTime() < reset_armed) { g_game_set_reset = 1; reset_armed = 0.0; }
                     else reset_armed = ImGui::GetTime() + 4.0;
@@ -1674,10 +1748,11 @@ void menu_frame(SDL_Window *window) {
             c.glyph = rm::kGlyphFlag;
             re4_page_report(c);
             cats.push_back(std::move(c));
+            cats.push_back(credits_page());
         }
 
         {   // l'ordre du menu OPTIONS du jeu (RETRY or LOAD, CONTROLLER SETUP, BRIGHTNESS ADJUST, AUDIO SETUP), puis ce qui est propre a Nightjar
-            static const char *const order[] = {"Retry or load", "Controls", "Brightness adjust", "Audio setup", "Display", "Graphics", "Mods", "Textures", "Saves", "Report"};
+            static const char *const order[] = {"Retry or load", "Controls", "Brightness adjust", "Audio setup", "Display", "Graphics", "Mods", "Textures", "Saves", "Report", "Credits"};
             std::vector<rm::Category> sorted;
             for (const char *name : order)
                 for (auto &cc : cats)
@@ -1779,7 +1854,25 @@ void menu_frame(SDL_Window *window) {
         bool quit = false;
         const float dp = std::max(1.0f, io.DisplaySize.y / 450.0f);
         if (crosshair_notice::busy()) ImGui::GetIO().ClearInputKeys();
-        rm::draw(cats, rst, g_skin, [](const char *k) { return TXT(k); }, ImVec2(0.0f, 0.0f), io.DisplaySize, dp, quit);
+        const bool keys = nj::runtime::input::prompts_are_keys();
+        g_skin.keys = keys;
+        const auto on_style = [](const std::vector<rm::Category> &in, int &page, int &row) {   // the look has just changed: stay on "Menu style"
+            for (size_t i = 0; i < in.size(); ++i)
+                for (size_t k = 0; k < in[i].options.size(); ++k)
+                    if (in[i].options[k].value == &g_menu_style) { page = (int)i; row = (int)k; }
+        };
+        if (look) {
+            static rm::State pst;
+            if (g_open_frames == 1) { pst = rm::State{}; pst.page = 0; }
+            std::vector<rm::Category> secs = sections_of(std::move(cats));
+            if (was_classic && g_open_frames > 1) { pst.page = 0; on_style(secs, pst.category, pst.row); }
+            rm::draw_panes(secs, pst, *look, g_fonts[g_menu_style], g_skin, [](const char *k) { return TXT(k); }, io.DisplaySize, dp, keys, quit);
+            rst.preview_active = pst.preview_active;
+        } else {
+            if (!was_classic && g_open_frames > 1) { on_style(cats, rst.page, rst.row); rst.category = rst.page; }
+            rm::draw(cats, rst, g_skin, [](const char *k) { return TXT(k); }, ImVec2(0.0f, 0.0f), io.DisplaySize, dp, quit);
+        }
+        was_classic = !look;
         keys_page::draw_dialog(g_skin, io.DisplaySize, dp);
         crosshair_notice::draw(g_skin, io.DisplaySize, dp);
         g_show_fps = m_fps != 0;
@@ -2228,7 +2321,7 @@ void title_home_frame(SDL_Window *window) {
         const char *ps = TXT("Press Start");
 #endif
         hdl->AddText(g_serif, 20.0f * dp, ImVec2(lx, logo.bottom + logo.w * 0.16f), IM_COL32(235, 225, 200, (int)(pulse * 255.0f)), ps);
-        hdl->AddText(g_serif, 12.0f * dp, ImVec2(lx, io.DisplaySize.y - 30.0f * dp), IM_COL32(200, 190, 170, 140), "Nightjar");
+        hdl->AddText(g_serif, 12.0f * dp, ImVec2(lx, io.DisplaySize.y - 30.0f * dp), IM_COL32(200, 190, 170, 140), NJ_APP_NAME);
         if (ImGui::IsKeyPressed(ImGuiKey_Enter, false) || ImGui::IsKeyPressed(ImGuiKey_GamepadStart, false) ||
             ImGui::IsKeyPressed(ImGuiKey_GamepadFaceDown, false) || io.MouseReleased[0]) {
             attract = false;
@@ -2412,24 +2505,37 @@ void shaders_frame(SDL_Window *window, unsigned done, unsigned total) {
     ImGui::NewFrame();
     const ImVec2 screen = ImGui::GetIO().DisplaySize;
     ImDrawList *dl = ImGui::GetBackgroundDrawList();
-    const float px = ImGui::GetFontSize(), wide = std::min(screen.x * 0.5f, px * 34.0f), left = (screen.x - wide) * 0.5f;
-    const ImU32 cream = IM_COL32(236, 232, 226, 255), dim = IM_COL32(161, 153, 145, 255), red = IM_COL32(179, 18, 28, 255);
-    dl->AddRectFilled(ImVec2(0, 0), screen, IM_COL32(8, 8, 10, 255));
-    const auto centered = [&](const char *text, float y, float size, ImU32 color) {
-        ImFont *font = ImGui::GetFont();
-        const float w = font->CalcTextSizeA(size, FLT_MAX, 0.0f, text).x, fit = std::min(1.0f, screen.x * 0.92f / std::max(w, 1.0f));
-        dl->AddText(font, size * fit, ImVec2((screen.x - w * fit) * 0.5f, y), color, text);
-    };
-    const float mid = screen.y * 0.5f, high = std::max(4.0f, px * 0.35f);
     char label[160];
     std::snprintf(label, sizeof label, "%s  %u / %u", TXT("Preparing shaders"), done, total);
-    centered("NIGHTJAR", mid - px * 5.2f, px * 2.2f, red);
-    centered(label, mid - px * 1.7f, px, cream);
-    dl->AddRectFilled(ImVec2(left, mid), ImVec2(left + wide, mid + high), IM_COL32(40, 36, 36, 255), high * 0.5f);
+    const char *why = TXT("So that new areas do not stutter. It takes this long only the first time, or after a system update."), *skip = TXT("Space or click: skip (the rest is prepared while you play)");
     const float f = total ? (float)done / (float)total : 0.0f;
-    if (f > 0.0f) dl->AddRectFilled(ImVec2(left, mid), ImVec2(left + std::max(high, wide * f), mid + high), red, high * 0.5f);
-    centered(TXT("So that new areas do not stutter. It takes this long only the first time, or after a system update."), mid + px * 1.5f, px * 0.8f, dim);
-    centered(TXT("Space or click: skip (the rest is prepared while you play)"), screen.y - px * 2.6f, px * 0.8f, dim);
+    if (const nj::rmenu::Theme *look = g_fonts[g_menu_style].text ? nj::rmenu::theme(g_menu_style) : nullptr) {
+        const nj::rmenu::Pen pen{dl, g_fonts[g_menu_style], look->palette(), nj::runtime::i18n::tr, screen, std::max(1.0f, screen.y / 450.0f), (float)SDL_GetTicks() * 0.001f};
+        nj::rmenu::StartScreen s;
+        s.title = NJ_APP_NAME_CAPS;
+        s.sub = TXT(NJ_APP_SUBTITLE);
+        s.line = label;
+        s.detail = why;
+        s.foot = skip;
+        s.progress = f;
+        look->start(pen, s);
+    } else {
+        const float px = ImGui::GetFontSize(), wide = std::min(screen.x * 0.5f, px * 34.0f), left = (screen.x - wide) * 0.5f;
+        const ImU32 cream = IM_COL32(236, 232, 226, 255), dim = IM_COL32(161, 153, 145, 255), red = IM_COL32(179, 18, 28, 255);
+        dl->AddRectFilled(ImVec2(0, 0), screen, IM_COL32(8, 8, 10, 255));
+        const auto centered = [&](const char *text, float y, float size, ImU32 color) {
+            ImFont *font = ImGui::GetFont();
+            const float w = font->CalcTextSizeA(size, FLT_MAX, 0.0f, text).x, fit = std::min(1.0f, screen.x * 0.92f / std::max(w, 1.0f));
+            dl->AddText(font, size * fit, ImVec2((screen.x - w * fit) * 0.5f, y), color, text);
+        };
+        const float mid = screen.y * 0.5f, high = std::max(4.0f, px * 0.35f);
+        centered(NJ_APP_NAME_CAPS, mid - px * 5.2f, px * 2.2f, red);
+        centered(label, mid - px * 1.7f, px, cream);
+        dl->AddRectFilled(ImVec2(left, mid), ImVec2(left + wide, mid + high), IM_COL32(40, 36, 36, 255), high * 0.5f);
+        if (f > 0.0f) dl->AddRectFilled(ImVec2(left, mid), ImVec2(left + std::max(high, wide * f), mid + high), red, high * 0.5f);
+        centered(why, mid + px * 1.5f, px * 0.8f, dim);
+        centered(skip, screen.y - px * 2.6f, px * 0.8f, dim);
+    }
     ImGui::Render();
     int dw = 0, dh = 0;
     SDL_GL_GetDrawableSize(window, &dw, &dh);

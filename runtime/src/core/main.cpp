@@ -27,6 +27,7 @@
 #include <SDL.h>
 
 #include "boot/program.h"
+#include "runtime/brand.h"
 #include "common/gl.h"
 #include "common/platform.h"
 #include "host_video.h"
@@ -1346,7 +1347,7 @@ int main(int argc, char **argv) {
         single_err = GetLastError();
       }
     if (single && single_err == ERROR_ALREADY_EXISTS) {
-      SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_INFORMATION, "Nightjar", "Nightjar is already running.", nullptr);
+      SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_INFORMATION, NJ_APP_NAME, NJ_APP_NAME " is already running.", nullptr);
       return 0;
     }
   }

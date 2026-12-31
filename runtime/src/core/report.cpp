@@ -1,5 +1,6 @@
 // Rapport lisible de l'onglet « Report » (13/10) : voir runtime/report.h.
 #include "runtime/report.h"
+#include "runtime/brand.h"
 
 #include "common/platform.h"
 
@@ -232,7 +233,7 @@ Text build(const std::vector<std::string> &settings) {
         build = g_build_state == 2 ? g_build_id : std::string("(computing...)");
     }
     Text t;
-    std::string head = "**Nightjar report**\nBuild: " + build + " (commit " NJ_COMMIT ")\n" + machine() + "\nGPU: " +
+    std::string head = "**" NJ_APP_NAME " report**\nBuild: " + build + " (commit " NJ_COMMIT ")\n" + machine() + "\nGPU: " +
                        (gpu.empty() ? std::string("(not started yet)") : gpu) + "\n";
     // manettes vues par SDL (14/10) : reconnue = utilisable ; sinon nom du peripherique brut
     std::string pads;

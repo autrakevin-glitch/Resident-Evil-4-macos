@@ -1,6 +1,6 @@
-# Nightjar on Apple Silicon macOS
+# Hey, Stranger
 
-Experimental branch based on [Resident-Evil-4-Native-Port](https://github.com/st4rwhx/Resident-Evil-4-Native-Port).
+A fan-made port of Resident Evil 4 (GameCube) for Apple Silicon Macs. Experimental; based on Nightjar, the [Resident-Evil-4-Native-Port](https://github.com/st4rwhx/Resident-Evil-4-Native-Port) by st4rwhx. The program file and the data folder still carry the old name, so that saves and settings stay where they are.
 
 This repository does not include the game or any code generated from your disc. You must provide your own legal copy.
 Not affiliated with Capcom or Nintendo.
@@ -50,7 +50,7 @@ This counts goals, not the effort each one takes.
 
 Default keys. Each action takes up to two keys, mouse buttons or wheel notches; change them in **F10 > Keyboard and mouse**, which also has the mouse speed. They are saved in `input.ini`.
 
-The prompts of the game show your own keys (**F10 > Controls > Button prompts**): **Automatic** follows the last device you used, **Keyboard and mouse** and **GameCube** always show the same. The keys are drawn by Nightjar. The pages of the game's own manual still show the GameCube pad, because the pad is part of their picture.
+The prompts of the game show your own keys (**F10 > Controls > Button prompts**): **Automatic** follows the last device you used, **Keyboard and mouse** and **GameCube** always show the same. The keys are drawn by the port. The pages of the game's own manual still show the GameCube pad, because the pad is part of their picture.
 
 | Action | Keys |
 |---|---|
@@ -92,13 +92,13 @@ Without the crosshair, **Laser color** and **Laser opacity** change the line and
 
 Two more options are still being tested and are off by default. With Side steps, **F10 > Keyboard and mouse > Animations > Remaster (test)** gives Leon other standing, walking and running animations, written for this project and mixed with a free library (see [Credits](#credits)); aiming keeps the original ones. **F10 > Graphics > Leon and characters > Improved (test)**, only in native Metal, draws rounder outlines and sharper clothes and skin, made from your own disc while you play.
 
-**F10 > Textures** (macOS) installs the *Resident Evil 4 HD Project* for GameCube, by Albert Marin and Cris Morales, converted by SpiderCop. **Download** opens its page in the browser; **Install** reads the .rar you choose, without changing it, and takes about two minutes and 10 GB. Nightjar contains no picture of the pack. The textures are loaded in the background, in native Metal and OpenGL.
+**F10 > Textures** (macOS) installs the *Resident Evil 4 HD Project* for GameCube, by Albert Marin and Cris Morales, converted by SpiderCop. **Download** opens its page in the browser; **Install** reads the .rar you choose, without changing it, and takes about two minutes and 10 GB. This port contains no picture of the pack. The textures are loaded in the background, in native Metal and OpenGL.
 
-**F10** always opens Nightjar's own menu.
+**F10** always opens the port's own menu. **Display > Menu style** changes its look and the one of the start screen: **Modern** or **Classic**. The fonts are the ones of macOS; none is included.
 
 ## 60 FPS mode
 
-**F10 > Display > Framerate**. The game's logic always runs at 30 per second, as on the GameCube. In 60 mode, Nightjar draws one extra picture between every two of the game's by moving the objects and the camera halfway. Motion looks smoother, but the game does not react faster, and showing the extra picture adds a small delay. When two pictures cannot be matched safely (a camera cut, a menu that changes), it shows the game's own picture instead. Fast turns of the camera keep their extra pictures.
+**F10 > Display > Framerate**. The game's logic always runs at 30 per second, as on the GameCube. In 60 mode, the port draws one extra picture between every two of the game's by moving the objects and the camera halfway. Motion looks smoother, but the game does not react faster, and showing the extra picture adds a small delay. When two pictures cannot be matched safely (a camera cut, a menu that changes), it shows the game's own picture instead. Fast turns of the camera keep their extra pictures.
 
 On the test Mac, with native Metal and V-Sync, a play session of about six and a half minutes had 99.6% of its pictures on time. Other areas, settings or Macs can give other results.
 
@@ -165,7 +165,7 @@ cd ~/re4-build/nightjar-macos
 ./build/recomp/njrecomp ~/re4-build/re4_usa.toml
 ```
 
-### Step 5: Build and Launch Nightjar
+### Step 5: Build and Launch
 
 ```sh
 cmake -S ~/re4-build/salida -B ~/re4-build/salida/build -DCMAKE_BUILD_TYPE=Release
@@ -173,7 +173,7 @@ cmake --build ~/re4-build/salida/build -j 4
 HOME="$HOME/re4-build/perfil" ~/re4-build/salida/build/Nightjar
 ```
 
-When the Nightjar window opens, click **Select Disc 1** and pick your `.iso`, `.gcm`, or `.rvz` image of Disc 1. The game will boot right after.
+When the Hey, Stranger window opens, click **Select Disc 1** and pick your `.iso`, `.gcm`, or `.rvz` image of Disc 1. The game will boot right after.
 
 To use Metal, press **F10**, go to **Display > Graphics API**, choose **Metal** and restart the game. If it cannot start, the game goes back to OpenGL.
 
@@ -187,8 +187,9 @@ The first time a new effect appears with Metal there can be a short freeze. The 
 
 ## Credits
 
-- [st4rwhx](https://github.com/st4rwhx): Nightjar, the original port.
+- [st4rwhx](https://github.com/st4rwhx): Nightjar, the original port (its program names Ayano as the author).
 - [adonis-singh](https://github.com/adonis-singh/re4): the decompilation it is based on.
+- Albert Marin and Cris Morales: *Resident Evil 4 HD Project*; SpiderCop: its GameCube conversion (not included, see **F10 > Textures**).
 - [Quaternius](https://quaternius.com): Universal Animation Library (CC0 1.0), mixed into the Remaster walk and run (`tools/animation/library.json`).
 
 See `LICENSE` and `LEGAL.md`.

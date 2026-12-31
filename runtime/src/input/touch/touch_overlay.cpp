@@ -307,27 +307,6 @@ void title_banner_draw_at(float cx, float cy, float lh, float t, float vis, int 
         l.cell = kTitleLetterFirst + 2 * i;
         sprites.push_back(l);
     }
-    // la ligne arrive en fondu une fois le mot allume
-    const float ql = smooth((t - 1.2f) / 0.6f);
-    if (ql > 0.0f) {
-        const float lcell = grh * kTitleLineH / kTitleLineInCell;
-#ifdef __ANDROID__
-        const int first = kTitleLineAndroid, halo = kTitleLineGlowAndroid;
-#else
-        const int first = kTitleLineWindows, halo = kTitleLineGlowWindows;
-#endif
-        // 13/10 : meme traitement que « native » (halo chaud additif qui scintille, lettres sombres)
-        const float ly = cy - lh * 0.5f + grh * (kTitleLineTop - kTitleNativeTop + kTitleLineH * 0.5f);
-        Sprite h{IconBlank, cx, ly, lcell, rgba(235, 195, 125, vis * ql * glow)};
-        h.cell = halo;
-        h.span = (uint8_t)kTitleLineCols;
-        h.additive = true;
-        sprites.push_back(h);
-        Sprite s{IconBlank, cx, ly, lcell, rgba(72, 71, 68, vis * ql)};
-        s.cell = first;
-        s.span = (uint8_t)kTitleLineCols;
-        sprites.push_back(s);
-    }
     overlay_draw(sprites, draw_w, draw_h);
 }
 

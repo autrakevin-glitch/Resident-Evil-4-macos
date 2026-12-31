@@ -1,6 +1,7 @@
 // Gestionnaire de mods : liste, priorite, installation, index de ce que fournissent les mods
 // actives (runtime/mods.h).
 #include "runtime/mods.h"
+#include "runtime/brand.h"
 #include "runtime/config.h"
 #include "runtime/disc_image.h"
 #include "runtime/hd_image.h"
@@ -260,7 +261,7 @@ void load_locked() {
         if (id == "textures_hd") {   // le dossier local garde sa place
             if (fs::is_directory("textures_hd", ec)) {
                 Mod m = read_mod(fs::path("textures_hd"), "textures_hd");
-                m.name = "textures_hd folder (next to Nightjar)";
+                m.name = "textures_hd folder (next to the game)";
                 m.local = true;
                 m.has_textures = true;
                 m.enabled = on;
@@ -284,7 +285,7 @@ void load_locked() {
     ec.clear();
     if (!known("textures_hd") && fs::is_directory("textures_hd", ec)) {
         Mod m = read_mod(fs::path("textures_hd"), "textures_hd");
-        m.name = "textures_hd folder (next to Nightjar)";
+        m.name = "textures_hd folder (next to the game)";
         m.local = true;
         m.has_textures = true;
         g_list.push_back(m);
@@ -437,7 +438,7 @@ bool apply_patches(const fs::path &tmp, std::string &err) {
     const std::string man = read_text(tmp / "manifest.json");
     PlayerDiscs discs;
     if (!discs.open()) {
-        err = "This mod changes game files: choose your game discs in Nightjar first, then install it again.";
+        err = "This mod changes game files: choose your game discs in " NJ_APP_NAME " first, then install it again.";
         return false;
     }
     const std::string need = json_str(man, "requires");
@@ -601,7 +602,7 @@ void install_worker(std::string path) {
     if (!textures && !fs::is_directory(tmp / "files", ec) && json_str(read_text(tmp / "manifest.json"), "features").empty() &&
         !fs::exists(tmp / "octets.txt", ec)) {   // 21/10 : mod de modifications d'octets (Studio du Nightjar Engine)
         fs::remove_all(tmp, ec);
-        return set_result(false, str(src.filename()) + " is not a Nightjar mod (no textures/ or files/ inside)");
+        return set_result(false, str(src.filename()) + " is not a mod of this port (no textures/ or files/ inside)");
     }
     const std::string man = read_text(tmp / "manifest.json");
     id = make_id(json_str(man, "id").empty() ? stem : json_str(man, "id"));
@@ -771,10 +772,10 @@ std::string pick_mod_file() {
     wchar_t file[MAX_PATH * 4] = L"";
     OPENFILENAMEW ofn{};
     ofn.lStructSize = sizeof(ofn);
-    ofn.lpstrFilter = L"Nightjar mod (*.njmod;*.zip)\0*.njmod;*.zip\0All files\0*.*\0";
+    ofn.lpstrFilter = L"Mod (*.njmod;*.zip)\0*.njmod;*.zip\0All files\0*.*\0";
     ofn.lpstrFile = file;
     ofn.nMaxFile = MAX_PATH * 4;
-    ofn.lpstrTitle = L"Install a Nightjar mod";
+    ofn.lpstrTitle = L"Install a mod";
     ofn.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR;
     if (!GetOpenFileNameW(&ofn)) return {};
     const fs::path p(file);

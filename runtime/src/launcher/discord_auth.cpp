@@ -1,4 +1,5 @@
 #include "discord_auth.h"
+#include "runtime/brand.h"
 
 #include "host.h"
 #include "runtime/report.h"
@@ -486,10 +487,10 @@ std::string query_value(const std::string &request_line, const char *key) {
 }
 
 void reply(sock_t c, const char *message) {
-    const std::string html = std::string("<!doctype html><meta charset=utf-8><title>Nightjar</title>"
+    const std::string html = std::string("<!doctype html><meta charset=utf-8><title>" NJ_APP_NAME "</title>"
                                          "<body style=\"background:#0b0b0d;color:#ddd;font-family:sans-serif;"
                                          "text-align:center;padding-top:20vh\"><h1 style=\"color:#b0141e\">"
-                                         "NIGHTJAR</h1><p>") +
+                                         NJ_APP_NAME_CAPS "</h1><p>") +
                              message + "</p></body>";
     const std::string r = "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: " +
                           std::to_string(html.size()) + "\r\nConnection: close\r\n\r\n" + html;
@@ -519,7 +520,7 @@ std::string wait_for_code(State *st, sock_t srv, const std::string &state, std::
         if (code.empty() || query_value(line, "state") != state) {
             error = query_value(line, "error");
             if (error.empty()) error = "invalid response";
-            reply(c, "Sign-in was cancelled. You can close this page and try again in Nightjar.");
+            reply(c, "Sign-in was cancelled. You can close this page and try again in " NJ_APP_NAME ".");
             NJ_CLOSESOCK(c);
             return {};
         }
@@ -528,9 +529,9 @@ std::string wait_for_code(State *st, sock_t srv, const std::string &state, std::
         reply(c, "You are signed in.</p><p><a href=\"intent:#Intent;action=android.intent.action.MAIN;"
                  "category=android.intent.category.LAUNCHER;package=com.ayano.nightjar;end\" "
                  "style=\"display:inline-block;margin-top:2em;padding:.8em 2em;background:#b0141e;"
-                 "color:#fff;border-radius:8px;text-decoration:none;font-size:1.2em\">Return to Nightjar</a>");
+                 "color:#fff;border-radius:8px;text-decoration:none;font-size:1.2em\">Return to " NJ_APP_NAME "</a>");
 #else
-        reply(c, "You are signed in. You can close this page and go back to Nightjar.");
+        reply(c, "You are signed in. You can close this page and go back to " NJ_APP_NAME ".");
 #endif
         NJ_CLOSESOCK(c);
         return code;

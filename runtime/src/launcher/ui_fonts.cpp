@@ -79,13 +79,15 @@ bool language_font_available() {
     return find_cjk(s) != nullptr;
 }
 
-ImFont *add_font(ImGuiIO &io, const char *latin_path, float px) {
+ImFont *add_font(ImGuiIO &io, const char *latin_path, float px, int index) {
     std::error_code ec;
     if (!latin_path || !fs::exists(latin_path, ec)) return nullptr;
     const Script s = nj::runtime::i18n::script();
     build_name_ranges();
     const ImWchar *ranges = s == Script::kCyrillic ? io.Fonts->GetGlyphRangesCyrillic() : g_names_all.Data;
-    ImFont *f = io.Fonts->AddFontFromFileTTF(latin_path, px, nullptr, ranges);
+    ImFontConfig base;
+    base.FontNo = index;
+    ImFont *f = io.Fonts->AddFontFromFileTTF(latin_path, px, &base, ranges);
     if (!f) return nullptr;
     if (s == Script::kJapanese || s == Script::kKorean || s == Script::kChinese) {
         if (const Cjk *c = find_cjk(s)) {

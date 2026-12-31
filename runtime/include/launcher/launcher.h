@@ -12,6 +12,7 @@
 // Actif dans les builds de diffusion (NJ_RELEASE) ; ailleurs seulement avec NJ_LAUNCHER=1,
 // pour que les scripts de test (autostart, bootdirect) gardent leur comportement.
 
+#include "runtime/brand.h"
 #include <string>
 
 struct SDL_Window;
@@ -22,11 +23,11 @@ namespace nj::launcher {
 // l'utilisateur) ; reconstruite dans discord_auth.cpp, brouille par Polaris en diffusion.
 // Pour changer de version : python tools/version_cachee.py <x.y.z> regenere les octets.
 const char *app_version();
-constexpr const char *kRepo = "st4rwhx/Resident-Evil-4-Native-Port";
+constexpr const char *kRepo = "";
 // Pas de Release GitHub (distribution par le serveur Discord seulement, 12/10) : la mise a jour se
 // telecharge sur le serveur.
-constexpr const char *kLatestUrl = "https://discord.gg/AXAzExECSv";
-constexpr const char *kDiscordUrl = "https://discord.gg/AXAzExECSv";
+constexpr const char *kLatestUrl = NJ_APP_URL;
+constexpr const char *kDiscordUrl = NJ_APP_URL;
 
 bool enabled();
 

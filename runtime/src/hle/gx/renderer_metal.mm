@@ -799,8 +799,8 @@ fragment float4 f(constant U &u [[buffer(0)]]) { return u.color; })";
     if (soft_n_ == softs_.size()) softs_.push_back(std::make_unique<Soft>());
     Soft *job = softs_[soft_n_++].get();
     const size_t triangles = indices_.size() / 3, most_v = vertices_.size() + triangles * smooth::kFine;
-    job->v.swap(vertices_);
-    job->i.swap(indices_);
+    job->v.assign(vertices_.begin(), vertices_.end());   // not swapped: each list would end up as large as the largest, hundreds of megabytes
+    job->i.assign(indices_.begin(), indices_.end());
     vertices_.clear();
     indices_.clear();
     job->most_i = triangles * smooth::kCut * smooth::kCut * 3;
@@ -814,10 +814,14 @@ fragment float4 f(constant U &u [[buffer(0)]]) { return u.color; })";
     [e drawIndexedPrimitives:MTLPrimitiveTypeTriangle indexCount:job->most_i indexType:MTLIndexTypeUInt32 indexBuffer:i.buf indexBufferOffset:i.at];
     ++stat_.batches;
     dispatch_group_async(soft_group_, soft_queue_, ^{
-      smooth::refine(job->v, job->i, 0, 0);
-      std::memcpy(job->to_v, job->v.data(), job->v.size() * sizeof(Vertex));
-      std::memcpy(job->to_i, job->i.data(), job->i.size() * 4);
-      std::memset(job->to_i + job->i.size(), 0, (job->most_i - job->i.size()) * 4);
+      static thread_local std::vector<Vertex> fine;   // the finer triangles only on their way to the GPU
+      static thread_local std::vector<uint32_t> index;
+      fine.assign(job->v.begin(), job->v.end());
+      index.assign(job->i.begin(), job->i.end());
+      smooth::refine(fine, index, 0, 0);
+      std::memcpy(job->to_v, fine.data(), fine.size() * sizeof(Vertex));
+      std::memcpy(job->to_i, index.data(), index.size() * 4);
+      std::memset(job->to_i + index.size(), 0, (job->most_i - index.size()) * 4);
     });
   }
   std::vector<std::unique_ptr<Soft>> softs_;

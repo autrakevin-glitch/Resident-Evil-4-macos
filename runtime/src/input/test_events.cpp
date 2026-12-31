@@ -25,7 +25,8 @@ namespace nj::runtime::input {
 
 #ifdef NJ_DEVTOOLS
 // The real keyboard and mouse are ignored meanwhile: somebody using the machine must not change the test.
-static bool g_ours = false;
+static thread_local bool g_ours = false;
+static SDL_Window* g_win = nullptr;
 static std::string g_shot;
 std::string test_events_shot() { return std::exchange(g_shot, {}); }
 static int SDLCALL only_ours(void*, SDL_Event* e) {
@@ -41,7 +42,38 @@ static int pad_button(const std::string& w) {
     return -1;
 }
 
+void test_push(const char* what, bool down) {
+    if (!g_win) return;
+    const Uint32 id = SDL_GetWindowID(g_win);
+    const Source s = parse_source(what);
+    SDL_Event e{};
+    int dx = 0, dy = 0;
+    if (std::sscanf(what, "~%d;%d", &dx, &dy) == 2) {
+        e.type = SDL_MOUSEMOTION;
+        e.motion.windowID = id;
+        e.motion.xrel = dx;
+        e.motion.yrel = dy;
+    } else if (s.kind == Source::MouseButton) {
+        e.type = down ? SDL_MOUSEBUTTONDOWN : SDL_MOUSEBUTTONUP;
+        e.button.windowID = id;
+        e.button.button = (Uint8)s.code;
+        e.button.state = down ? SDL_PRESSED : SDL_RELEASED;
+        e.button.clicks = 1;
+    } else {
+        e.type = down ? SDL_KEYDOWN : SDL_KEYUP;
+        e.key.windowID = id;
+        e.key.state = down ? SDL_PRESSED : SDL_RELEASED;
+        e.key.keysym.scancode = (SDL_Scancode)s.code;
+        e.key.keysym.sym = SDL_GetKeyFromScancode((SDL_Scancode)s.code);
+    }
+    g_ours = true;
+    SDL_PushEvent(&e);
+    g_ours = false;
+}
+
 void test_events_tick(SDL_Window* win) {
+    if (!g_win && NJ_ENV("NJ_QTEREAL")) SDL_SetEventFilter(only_ours, nullptr);
+    g_win = win;
     struct Step { double at; std::string what; };
     static std::vector<Step> steps;
     static size_t next = 0;
@@ -137,6 +169,7 @@ void test_events_tick(SDL_Window* win) {
     }
 }
 #else
+void test_push(const char*, bool) {}
 void test_events_tick(SDL_Window*) {}
 std::string test_events_shot() { return {}; }
 #endif

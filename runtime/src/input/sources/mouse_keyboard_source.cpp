@@ -14,6 +14,7 @@
 #include "input/aim_raise.h"
 #include "input/shoulder_camera.h"
 #include "input/mouse_events.h"
+#include "runtime/gx/fifo_record.h"
 #include "input/wii_pointer.h"
 #include "input/touch_overlay.h"
 #include "runtime/cpu_context.h"
@@ -194,6 +195,7 @@ bool wii_pointer_target() { return g_on_target.load(); }
 #ifdef NJ_DEVTOOLS
 // NJ_QTETEST=new|old|oldpair|none|held|one (tests): answers the quick-time events with the keys of now, those of before (oldpair: only for
 // the pairs), no key, keys held from before the event, or one key of the pair. In the rooms of the boulder it starts the boulder. Writes what the game asks and what happens.
+static uint64_t g_last_keys = 0;
 static void qte_test(KeyStates& ks, uint8_t room_ctx) {
     static const char* const mode = NJ_ENV("NJ_QTETEST");
     if (!mode || !g_guest) return;
@@ -201,6 +203,8 @@ static void qte_test(KeyStates& ks, uint8_t room_ctx) {
     const std::string how = mode;
     static uint32_t scene_since = 0, n = 0, started = 0, started_room = 0;
     static uint8_t last = AskNone;
+    static uint32_t asked = 0;
+    static bool pictured = false;
     static bool dead = false;
     const uint32_t t = SDL_GetTicks();
     const Re4Context c = re4_context_read();
@@ -220,6 +224,13 @@ static void qte_test(KeyStates& ks, uint8_t room_ctx) {
         if (f != was) NJ_LOG << "[QTE] scene: " << (f >> 31 ? "dodged" : "not dodged") << (f & 0x04000000 ? ", asks L+R" : ", asks A+B") << " ms " << t << std::endl;
         was = f;
     }
+    if (NJ_ENV("NJ_QTEAB") && (c.room == 0x106 || c.room == 0x10a)) {   // the boulder offers A + B, not the pair that chance gives
+        const uint32_t pl = m.read32(nj::runtime::ga(0x803159F4));
+        if (pl && m.read8(pl + 0xFC) == 4 && m.read8(pl + 0xFE) == 5 && m.read32(pl + 0x3EC) != 1) {
+            m.write32(pl + 0x3EC, 1);
+            m.write8(nj::runtime::ga(0x802D7B04) + 0x42, 0);   // the game puts the new one in the next picture
+        }
+    }
     static uint32_t told = 0;
     if (started && t - told > 700 && t - started < 20000) {
         told = t;
@@ -233,10 +244,35 @@ static void qte_test(KeyStates& ks, uint8_t room_ctx) {
     dead = c.death;
     static const char* const names[] = {"-", "tap A", "tap B", "A+B", "L+R", "L", "R"};
     auto idx = [](const char* k) { return source_index(parse_source(k)); };
+    // NJ_QTEREAL=1: the keys go through SDL's own queue, as those of a keyboard, and there is a picture of each prompt.
+    static const bool real = NJ_ENV("NJ_QTEREAL") != nullptr;
+    auto key = [&](int i, bool on) {
+        static const char* const keys[] = {"A", "D", "E", "LSHIFT", "SPACE", "F", "MB_LEFT", "MB_RIGHT"};
+        if (!real) { if (on) ks.press(i); else ks.release(i); return; }
+        for (const char* k : keys) if (idx(k) == i) test_push(k, on);
+    };
+    if (real && a && t - asked > (a == AskTapA ? 700u : 200u) && !pictured) {
+        static int shots = 0;
+        pictured = true;
+        nj::runtime::metal_native::request_shot("shots/qte-" + std::to_string(shots++) + ".bmp");
+    }
+    if (real && c.room == 0x101) {   // ordinary play: what each key gives to the game
+        static const struct { uint32_t at; const char* what; bool on; } steps[] = {{500, "D", true}, {1200, "D", false}, {1700, "A", true}, {2400, "A", false}, {2900, "E", true},
+            {3000, "E", false}, {3500, "MB_RIGHT", true}, {4300, "~150;0", true}, {4700, "MB_LEFT", true}, {4800, "MB_LEFT", false}, {5600, "MB_RIGHT", false}, {6300, "W", true}, {7300, "W", false}};
+        static size_t step = 0;
+        if (step < std::size(steps) && room_ctx == CtxScene && t - scene_since > steps[step].at) {
+            const uint32_t pl = m.read32(nj::runtime::ga(0x803159F4));
+            NJ_LOG << "[QTE] play " << steps[step].what << (steps[step].on ? " down" : " up") << " before: keys " << std::hex << g_last_keys << " state " << m.read32(pl + 0xFC) << std::dec << " aiming " << c.aiming
+                   << " at " << m.read_f32(pl + 0x94) << " " << m.read_f32(pl + 0x9C) << " turned " << m.read_f32(pl + 0xA4) << std::endl;
+            if (step == 8) nj::runtime::metal_native::request_shot("shots/qte-aim.bmp");
+            test_push(steps[step].what, steps[step].on);
+            ++step;
+        }
+    }
     static int down[2] = {-1, -1};
     auto set = [&](int j, int i, bool on) {
-        if (down[j] >= 0 && (!on || down[j] != i)) { ks.release(down[j]); down[j] = -1; }
-        if (on && down[j] < 0) { ks.press(i); down[j] = i; }
+        if (down[j] >= 0 && (!on || down[j] != i)) { key(down[j], false); down[j] = -1; }
+        if (on && down[j] < 0) { key(i, true); down[j] = i; }
     };
     if (a != last) {
         NJ_LOG << "[QTE] asks " << names[a] << " kind " << c.prompt_kind << " room " << std::hex << c.room << std::dec << " hp " << c.hp << " ms " << t;
@@ -244,6 +280,9 @@ static void qte_test(KeyStates& ks, uint8_t room_ctx) {
         NJ_LOG << std::endl;
         last = a;
         n = 0;
+        asked = t;
+        if (a >= AskAB && NJ_ENV("NJ_QTEREC")) nj::runtime::gx::rec::request(8);
+        pictured = false;
         if (how != "held") { set(0, 0, false); set(1, 0, false); }
     }
     if (how == "held" && started) { set(0, idx("A"), true); set(1, idx("D"), true); return; }
@@ -252,9 +291,10 @@ static void qte_test(KeyStates& ks, uint8_t room_ctx) {
     const bool tap = a == AskTapA || a == AskTapB, ab = a == AskAB, before = how == "old" || (how == "oldpair" && !tap);
     if (how == "none") return;
     if (tap) { set(0, idx(before ? (a == AskTapA ? "E" : "LSHIFT") : "D"), n / 4 % 2); return; }
+    if (real && n < 24) return;   // the picture first
     if (n < 8) return;
-    set(0, idx(before ? (ab ? "E" : "SPACE") : ab ? "A" : "MB_LEFT"), n < 20 && a != AskR);
-    set(1, idx(before ? (ab ? "LSHIFT" : "F") : ab ? "D" : "MB_RIGHT"), n >= 11 && n < 20 && a != AskL && how != "one");
+    set(0, idx(before ? (ab ? "E" : "SPACE") : ab ? "A" : "MB_LEFT"), n < (real ? 40u : 20u) && a != AskR);
+    set(1, idx(before ? (ab ? "LSHIFT" : "F") : ab ? "D" : "MB_RIGHT"), n >= (real ? 27u : 11u) && n < (real ? 40u : 20u) && a != AskL && how != "one");
 }
 #endif
 
@@ -284,6 +324,9 @@ void KbmSource::poll(PadState pads[4]) {
     sit.qte = sit.qte || r.ask != AskNone;
     if (r.any) nj::runtime::gfx::g_last_device = 0;   // comme LastUsedDevice de l'UHD
     pads[0].keys = r.keys;
+#ifdef NJ_DEVTOOLS
+    g_last_keys = r.keys;
+#endif
     prompts_publish(keymap(), sit, r.ctx, SDL_GetTicks());
     // The title and the movies read the pad itself, not the logical keys.
     if (sit.ctx == CtxMenu && (r.keys & lk(LK_OK))) pads[0].buttons |= 0x0100;

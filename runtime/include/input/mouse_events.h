@@ -25,6 +25,7 @@ void mouse_event_feed(const SDL_Event& e);
 class KeyStates;
 KeyStates& key_states();
 std::string test_events_shot();              // file asked for by the test, or empty
+void test_push(const char* what, bool down);   // a key or mouse button of input.ini into SDL's queue; "~dx;dy" moves the mouse
 void test_events_tick(SDL_Window* win);   // NJ_TEST_EVENTS (test_events.cpp), empty in the public builds
 
 // Masque des boutons enfonces, aux memes bits que SDL_BUTTON(n).

@@ -114,6 +114,32 @@ float room(GuestCpu& cpu, Vec from, Vec to) {
     return free;
 }
 
+// What the port calls in the middle of the game's camera routine leaves no trace in its registers.
+struct Registers {
+    GuestCpu& cpu;
+    const decltype(GuestCpu::gpr) gpr = cpu.gpr;
+    const decltype(GuestCpu::fpr) fpr = cpu.fpr;
+    const decltype(GuestCpu::ps1) ps1 = cpu.ps1;
+    const decltype(GuestCpu::cr) cr = cpu.cr;
+    const uint32_t lr = cpu.lr, pc = cpu.pc, ctr = cpu.ctr, xer = cpu.xer, fpscr = cpu.fpscr, msr = cpu.msr;
+    explicit Registers(GuestCpu& c) : cpu(c) { cpu.msr &= ~0x8000u; }   // no change of thread in the middle
+    ~Registers() {
+        cpu.gpr = gpr;
+        cpu.fpr = fpr;
+        cpu.ps1 = ps1;
+        cpu.cr = cr;
+        cpu.lr = lr;
+        cpu.pc = pc;
+        cpu.ctr = ctr;
+        cpu.xer = xer;
+        cpu.fpscr = fpscr;
+        cpu.msr = msr;
+    }
+};
+
+// F10, Camera distance: how much further back than usual while walking.
+float further() { return kFar * (float)(Config::get().camera_distance - 100) / 100.0f; }
+
 void follow(float& now, float to) { now += (to - now) * (to < now ? 0.6f : 0.09f); }   // in at once, out slowly
 
 struct View {
@@ -134,7 +160,7 @@ View over_shoulder(GuestCpu& cpu, uint32_t pl, float fovy) {
     const Vec level = head + right * s_side;
     s_lift += ((over > 0 ? std::max(0.0f, std::min(over, room(cpu, level, level + Vec{0, over + kWallRoom, 0}) - kWallRoom)) : 0.0f) - s_lift) * 0.2f;
     const Vec beside = level + Vec{0, s_lift, 0};
-    const float back = kFar + (kNear - kFar) * ease(s_aim);
+    const float far_back = kFar + further(), back = far_back + (kNear - far_back) * ease(s_aim);
     float free = back;
     for (const float x : {0.0f, -110.0f, 110.0f}) {
         const Vec from = beside + right * (s_side > 200 || x < 0 ? x : 0.0f);
@@ -170,7 +196,7 @@ void camera(GuestCpu& cpu, uint32_t cam) {
         if (!s_from_scope) s_pitch = 0;
         s_left_yaw = 0;
         s_side = kSide;
-        s_back = kFar;
+        s_back = kFar + further();
         s_lift = 0;
         s_floor = at.y;
         s_aim = routine == 6;
@@ -193,24 +219,12 @@ void camera(GuestCpu& cpu, uint32_t cam) {
     s_rot = rot;
     s_aim = std::clamp(s_aim + (routine == 6 ? 0.125f : -0.1f), 0.0f, 1.0f);
 
-    const auto gpr = cpu.gpr;
-    const auto fpr = cpu.fpr;
-    const auto ps1 = cpu.ps1;
-    const auto cr = cpu.cr;
-    const uint32_t lr = cpu.lr, pc = cpu.pc, ctr = cpu.ctr, xer = cpu.xer, fpscr = cpu.fpscr, msr = cpu.msr;
-    cpu.msr &= ~0x8000u;   // no change of thread in the middle
     const float game_fovy = m.read_f32(cam + kFovy);
-    View v = over_shoulder(cpu, pl, 50.0f - 5.0f * ease(s_aim));
-    cpu.gpr = gpr;
-    cpu.fpr = fpr;
-    cpu.ps1 = ps1;
-    cpu.cr = cr;
-    cpu.lr = lr;
-    cpu.pc = pc;
-    cpu.ctr = ctr;
-    cpu.xer = xer;
-    cpu.fpscr = fpscr;
-    cpu.msr = msr;
+    View v;
+    {
+        const Registers keep(cpu);
+        v = over_shoulder(cpu, pl, 50.0f - 5.0f * ease(s_aim));
+    }
 
     static const bool log = NJ_ENV("NJ_SHOULDER_LOG") != nullptr;
     if (log) {
@@ -248,8 +262,86 @@ void camera(GuestCpu& cpu, uint32_t cam) {
     s_has_wrote = true;
 }
 
+// ---- F10, Field of view and Camera distance ------------------------------------------------------------------
+// The picture, what the game leaves out of it (VIEW::move) and its effects all read the angle of the camera of the picture, so it is
+// changed there and nowhere else. The camera of the game itself is a copy made again at every picture: nothing adds up.
+float s_wide = 0;                      // 0: as the game has it, 1: as F10 says
+float s_near = 0;                      // the weapon is up: the distance of the game
+float s_push = 0;                      // how far back the walls let it go
+float s_base = 0, s_given = 0;         // the angle of the game, and the one given in its place
+Vec s_base_pos, s_given_pos;
+bool s_changed = false;
+
+void wider(GuestCpu& cpu, uint32_t cam) {
+    const Config& cf = Config::get();
+    const float angle = (float)cf.field_of_view / 100.0f, push = enabled() ? 0.0f : further();   // the crosshair's camera has its own distance
+    if (angle == 1 && push == 0 && !s_changed && s_wide == 0 && !g_test_cull) return;
+    MMU& m = cpu.mmu;
+    const uint32_t g = m.read32(kPG), pl = m.read32(kPPL);
+    Vec pos = read(m, cam + kPos);
+    float fovy = m.read_f32(cam + kFovy);
+    const bool still = s_changed && fovy == s_given && length(pos - s_given_pos) < 0.01f;   // a pause: what was given is still there
+    if (still) {
+        fovy = s_base;
+        pos = s_base_pos;
+    }
+    const int mode = m.read8(kCamCtrl + kMode);
+    const bool own = still || length(pos - read(m, kCamCtrl + kSmooth + kPos)) < 0.01f || active();
+    const input::Re4Context c = input::re4_context_read();
+    const bool play = own && heap_ptr(pl) && m.read8(g + pg(0x4FB8)) != 1 && c.valid && c.mode == input::Re4Mode::Gameplay && c.player && !c.binoculars && !c.death &&
+                      !c.title_menu && !c.changing_room;
+    const bool cut = length(pos - s_base_pos) > 1500;
+    const bool walk = play && mode == kBehind;
+    if (!still) {
+        if (walk) s_wide = cut ? 1.0f : std::min(1.0f, s_wide + 1.0f / 12);
+        else s_wide = cut || !play || mode == kToScope ? 0.0f : std::max(0.0f, s_wide - 1.0f / 12);
+    }
+    const bool up = heap_ptr(pl) && m.read8(pl + kRoutine) == 0 && (m.read8(pl + kRoutine + 1) == 6 || m.read8(pl + kRoutine + 1) == 0x0B);
+    if (!still) s_near = std::clamp(s_near + (up ? 0.125f : -0.1f), 0.0f, 1.0f);
+    s_base = fovy;
+    s_base_pos = pos;
+    const float k = ease(s_wide);
+    float given = fovy;
+    if (k > 0 && angle != 1) given = std::atan(std::tan(fovy * kPi / 360) * (1 + (angle - 1) * k)) * 360 / kPi;
+    Vec place = pos;
+    if (k > 0 && push > 0) {
+        const Vec back = unit(pos - read(m, cam + kAt)), right = unit(cross({0, 1, 0}, back));
+        const float most = push * k * (1 - ease(s_near));
+        float free = most;
+        if (most > 1) {
+            const Registers keep(cpu);
+            for (const float x : {0.0f, -110.0f, 110.0f}) free = std::min(free, room(cpu, pos + right * x, pos + right * x + back * (most + kWallRoom)) - kWallRoom);
+        }
+        follow(s_push, std::max(0.0f, free));
+        s_push = std::min(s_push, most);
+        place = pos + back * s_push;
+    } else {
+        s_push = 0;
+    }
+    static const bool log = NJ_ENV("NJ_FOV_LOG") != nullptr;
+    if (log) {
+        static int n = 0, last = -1;
+        if (mode != last || ++n % 30 == 0)
+            NJ_LOG << "[VISTA] sala=" << std::hex << c.room << std::dec << " modo=" << mode << " juego=" << fovy << " dado=" << given << " parte=" << s_wide << " atras=" << s_push
+                   << " apunta=" << s_near << " propia=" << own << " quieta=" << still << " cerca=" << cpu.fpr[3] << " lejos=" << cpu.fpr[4] << std::endl;
+        last = mode;
+    }
+    s_changed = given != fovy || s_push > 0 || g_test_cull;
+    if (!s_changed && !still) return;
+    m.write_f32(cam + kFovy, g_test_cull ? std::atan(std::tan(given * kPi / 360) * (1 + (float)g_test_cull / 100)) * 360 / kPi : given);
+    write(m, cam + kPos, place);
+    m.write_f32(cam + 12, place.x);
+    m.write_f32(cam + 28, place.y);
+    m.write_f32(cam + 44, place.z);
+    cpu.fpr[1] = cpu.ps1[1] = given;
+    s_given = m.read_f32(cam + kFovy);
+    s_given_pos = read(m, cam + kPos);
+    if (s_has_wrote) s_wrote = s_given_pos;
+}
+
 }  // namespace
 
+int g_test_cull = 0;
 bool supported() { return game_version() == GameVersion::Usa; }
 bool enabled() { return Config::get().crosshair && supported(); }
 bool active() { return g_active.load(std::memory_order_relaxed); }
@@ -401,6 +493,9 @@ void nj_camera_projection(nj::runtime::GuestCpu& cpu, void (*orig)(nj::runtime::
     using namespace nj::runtime;
     using namespace nj::runtime::shoulder;
     const uint32_t g = cpu.mmu.read32(kPG);
-    if (cpu.lr == 0x800BEAFCu && heap_ptr(g) && cpu.gpr[3] == g + kCam + kProj) camera(cpu, g + kCam);
+    if (cpu.lr == 0x800BEAFCu && heap_ptr(g) && cpu.gpr[3] == g + kCam + kProj) {
+        camera(cpu, g + kCam);
+        if (supported()) wider(cpu, g + kCam);
+    }
     orig(cpu);
 }

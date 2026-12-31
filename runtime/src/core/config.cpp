@@ -1,4 +1,5 @@
 #include "runtime/config.h"
+#include "runtime/env.h"
 #include "runtime/log.h"
 
 #include <toml++/toml.hpp>
@@ -227,6 +228,12 @@ void Config::load(const std::string &path) {
   within("opacity", crosshair_opacity, 20, 100);
   within("sway", crosshair_sway, 0, 3);
   if (auto v = ch["notice"].value<bool>()) crosshair_notice = *v;
+
+  auto cm = t["camera"];
+  if (auto v = cm["field_of_view"].value<int64_t>()) field_of_view = (int)std::clamp<int64_t>(*v, 100, 150);
+  if (auto v = cm["distance"].value<int64_t>()) camera_distance = (int)std::clamp<int64_t>(*v, 100, 200);
+  if (const char *e = NJ_ENV("NJ_FOV")) field_of_view = std::atoi(e);          // tests
+  if (const char *e = NJ_ENV("NJ_CAMDIST")) camera_distance = std::atoi(e);
 
   auto la = t["laser"];
   if (auto v = la["color"].value<int64_t>()) laser_color = (int)std::clamp<int64_t>(*v, 0, 4);

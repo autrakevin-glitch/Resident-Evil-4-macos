@@ -18,6 +18,7 @@
 #include "menu_theme.h"
 #include "input/button_prompts.h"
 #include "input/shoulder_camera.h"
+#include "runtime/game_version.h"
 #include "keys_page.h"
 #include "input/keymap_state.h"
 #include "input/mouse_events.h"
@@ -361,6 +362,7 @@ void save_config(SDL_Window *window) {
                                       {"opacity", std::to_string(cf.crosshair_opacity)}, {"sway", std::to_string(cf.crosshair_sway)},
                                       {"notice", cf.crosshair_notice ? "true" : "false"}});
     }
+    write_section("[camera]", {{"field_of_view", std::to_string(Config::get().field_of_view)}, {"distance", std::to_string(Config::get().camera_distance)}});
     write_section("[laser]", {{"color", std::to_string(Config::get().laser_color)}, {"opacity", std::to_string(Config::get().laser_opacity)}});
     write_section("[player]", {{"character", std::to_string(g_character)}});
     write_section("[meta]", {{"settings_version", std::to_string(kSettingsVersion)}});
@@ -1306,6 +1308,18 @@ void menu_frame(SDL_Window *window) {
                 rm::Option o;
                 o.label = "Show FPS & Refresh Rate"; o.kind = rm::Kind::Toggle; o.value = &m_fps;
                 o.hint = "Shows the frame rate in a corner of the screen.";
+                add(c, o);
+            }
+            if (nj::runtime::game_version() != nj::runtime::GameVersion::Europe) {   // before the disc is read it is not known which one it is
+                auto &cf = Config::get();
+                slider(c, "Field of view", cf.field_of_view, 100, 150, 5, "How much of the place is seen while playing. 100 is the original; higher shows more, and everything looks smaller. Scenes, scopes and binoculars do not change.");
+                slider(c, "Camera distance", cf.camera_distance, 100, 200, 10, "How far behind Leon the camera stays while he walks. 100 is the original. It comes closer when he aims or has a wall behind him.");
+                rm::Option o;
+                o.label = "Original camera"; o.kind = rm::Kind::Action;
+                o.enabled = [] { return Config::get().field_of_view != 100 || Config::get().camera_distance != 100; };
+                o.text_fn = [] { return std::string(TXT("Reset")); };
+                o.run_fn = [] { Config::get().field_of_view = Config::get().camera_distance = 100; };
+                o.hint = "Puts the field of view and the distance back to 100.";
                 add(c, o);
             }
 #ifndef NJ_MOBILE

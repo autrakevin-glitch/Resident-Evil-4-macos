@@ -15,6 +15,7 @@ namespace input { struct PadState; }
 
 namespace nj::runtime::shoulder {
 
+extern int g_test_cull;   // tests: the game keeps things up to this % wider than the picture, to see what a wide picture lacks
 bool supported();   // the disc of this game is the one it was made for
 bool enabled();   // the crosshair is on, and this version of the game can have the camera
 bool active();    // the camera is over the shoulder, or on its way there: it looks where turn() says

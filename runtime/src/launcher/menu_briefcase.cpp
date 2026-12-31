@@ -351,6 +351,7 @@ const Shape kShapes[] = {
     {"Graphics API", Thing::Chip, 4, 3}, {"Framerate", Thing::Stopwatch, 3, 3}, {"Resolution", Thing::Magnifier, 3, 3}, {"Display mode", Thing::Monitor, 3, 3},
     {"V-Sync", Thing::Scopes, 5, 2}, {"Show FPS & Refresh Rate", Thing::Counter, 4, 2}, {"Language", Thing::Globe, 3, 2}, {"Menu style", Thing::Palette, 3, 2},
     {"Internal resolution", Thing::Lens, 4, 2}, {"Title menu", Thing::Note, 4, 2}, {"Title background", Thing::Photo, 3, 2}, {"In use now", Thing::Chip, 3, 2},
+    {"Field of view", Thing::Lens, 4, 2}, {"Camera distance", Thing::Scopes, 5, 2}, {"Original camera", Thing::Photo, 3, 2},
     {"Character", Thing::Person, 5, 2}, {"Leon's outfit", Thing::Shirt, 4, 2}, {"Brightness", Thing::Sun, 5, 2}, {"Sound", Thing::Speaker, 5, 2},
     {"Retry from a continue point", Thing::Retry, 5, 2}, {"Load game", Thing::Cassette, 4, 2}, {"Game reset", Thing::Retry, 4, 2},
     {"Downscaling", Thing::Photo, 3, 2}, {"Anisotropic filtering", Thing::Lens, 4, 2}, {"Disable fog", Thing::Fog, 3, 2}, {"Aspect ratio", Thing::Monitor, 4, 2},

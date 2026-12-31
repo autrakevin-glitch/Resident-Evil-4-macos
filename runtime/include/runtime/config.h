@@ -51,6 +51,8 @@ class Config {
   bool remaster_animations = false; // with the side steps: our own standing and walking (input/remaster.h)
   bool mouse_invert_y = false;
   float camera_sensitivity = 1.0f;  // mouse while not aiming
+  int field_of_view = 100;     // %, how much wider the picture shows than the game does (hle/shoulder_camera.cpp)
+  int camera_distance = 100;   // %, of the camera behind Leon while he walks
   float mouse_sensitivity = 1.0f;
   bool aim_raise_fast = false;      // the weapon goes up in half the time (input/aim_raise.h)
 

@@ -4,6 +4,7 @@
 #if defined(NJ_DEVTOOLS)
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <csignal>
@@ -25,6 +26,8 @@
 #include "common/platform.h"
 #include "input/input_source.h"
 #include "input/re4_context.h"
+#include "input/shoulder_camera.h"
+#include "runtime/config.h"
 #include "runtime/cpu_context.h"
 #include "runtime/game_version.h"
 #include "runtime/env.h"
@@ -441,7 +444,38 @@ void tour_tick() {
                 nj::perf::event(b);
             }
         }
-        if (!T.shot_done && since(T.t_state) >= 8.0) {   // une capture reduite par salle, a 8 s de l'arrivee
+        // NJ_FOVTEST=view:distance:cull,..: a recording (FifoReplay) of each but the first, from where Leon stands, looking to the four sides.
+        if (static const char *list = NJ_ENV("NJ_FOVTEST"); list && leon) {
+            static const std::vector<std::array<int, 3>> steps = [] {
+                std::vector<std::array<int, 3>> v;
+                for (const char *p = list; p && *p; p = std::strchr(p, ',') ? std::strchr(p, ',') + 1 : nullptr) {
+                    std::array<int, 3> a{100, 100, 0};
+                    std::sscanf(p, "%d:%d:%d", &a[0], &a[1], &a[2]);
+                    v.push_back(a);
+                }
+                return v;
+            }();
+            static int done = -1, room_of = -1, turned = -1;
+            constexpr double kStep = 1.1;
+            const double t = since(T.t_state) - 3.0;
+            const int at = t < 0 ? -1 : (int)(t / kStep), n = (int)steps.size();
+            if (room_of != room) { room_of = room; done = turned = -1; }
+            if (at >= 0 && at < 4 * n) {
+                const auto &a = steps[(size_t)(at % n)];
+                Config::get().field_of_view = a[0];
+                Config::get().camera_distance = a[1];
+                shoulder::g_test_cull = a[2];
+                if (at / n != turned) {
+                    if (turned >= 0) c->mmu.write_f32(ppl + 0xA4, c->mmu.read_f32(ppl + 0xA4) + 1.5708f);
+                    turned = at / n;
+                }
+                if (done != at && t - at * kStep > kStep * 0.8) {
+                    done = at;
+                    note("vista r%03x lado=%d paso=%d", s.room, at / n, at % n);
+                    if (at % n) nj::runtime::gx::rec::request(1);   // the first step lets the camera arrive
+                }
+            }
+        } else if (!T.shot_done && since(T.t_state) >= 8.0) {   // une capture reduite par salle, a 8 s de l'arrivee
             T.shot_done = true;
             char nm[40];
             std::snprintf(nm, sizeof nm, "/shots/r%03x.bmp", (unsigned)s.room);

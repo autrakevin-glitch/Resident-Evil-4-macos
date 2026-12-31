@@ -79,6 +79,13 @@ const char *game_version_name(GameVersion v) {
   }
 }
 
+bool ga_known(uint32_t debug_addr) {
+  if (g_version == GameVersion::Debug || g_version == GameVersion::Unknown) return true;
+  const AddrRow *end = kAddrs + sizeof(kAddrs) / sizeof(kAddrs[0]);
+  const AddrRow *r = std::lower_bound(kAddrs, end, debug_addr, [](const AddrRow &row, uint32_t a) { return row.debug < a; });
+  return r != end && r->debug == debug_addr && (g_version == GameVersion::Usa ? r->usa : r->europe) != 0;
+}
+
 uint32_t ga(uint32_t debug_addr) {
   if (g_version == GameVersion::Debug || g_version == GameVersion::Unknown) return debug_addr;
   const AddrRow *end = kAddrs + sizeof(kAddrs) / sizeof(kAddrs[0]);

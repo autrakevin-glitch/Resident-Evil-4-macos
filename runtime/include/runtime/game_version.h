@@ -22,6 +22,8 @@ const char *game_version_name(GameVersion v);
 
 // Adresse du jeu pour la version chargee. Une adresse absente de la table reste telle quelle.
 uint32_t ga(uint32_t debug_addr);
+// False: the table has nothing for the loaded version, and ga() would give an address that means something else there.
+bool ga_known(uint32_t debug_addr);
 
 // Constante d'adresse du jeu : sa valeur debug (plus un decalage dans l'objet), traduite a l'usage.
 struct GameAddr {

@@ -1,5 +1,6 @@
 #include "runtime/cpu_context.h"
 #include "runtime/log.h"
+#include "runtime/perf_journal.h"
 #include "runtime/game_version.h"
 #include "input/input_manager.h"
 #include "input/mouse_events.h"
@@ -111,7 +112,7 @@ bool in_main_loop(GuestCpu& ctx) {
     const uint32_t up = ctx.mmu.read32(ctx.gpr[1]);
     const uint32_t ret = heap_ptr(up) ? ctx.mmu.read32(up + 4) : 0;
     const uint32_t m0 = static_cast<uint32_t>(nj::runtime::GameAddr{0x80152FC8}), m1 = static_cast<uint32_t>(nj::runtime::GameAddr{0x8015333C});
-    return m0 && m1 && ret >= m0 && ret < m1;
+    return nj::runtime::ga_known(0x80152FC8) && nj::runtime::ga_known(0x8015333C) && ret >= m0 && ret < m1;
 }
 
 // « Retry from a continue point » et « Load game » : on ouvre le vrai menu OPTIONS du jeu et on y navigue en appuyant sur ses touches,
@@ -127,6 +128,7 @@ struct OptScript { int what = 0, wait = 0, frames = 0, open_tries = 0, rest = 0;
 
 void drive_option_menu(GuestCpu& ctx, PadState& pad) {
     namespace g = nj::runtime::gfx;
+    if (!nj::runtime::ga_known(0x802767C0)) { g::g_game_set_menu = 0; return; }
     if (g_os.rest > 0) --g_os.rest;
     if (g_os.what == 0) {
         const int req = g::g_game_set_menu;
@@ -173,6 +175,7 @@ void drive_option_menu(GuestCpu& ctx, PadState& pad) {
 // 0x04000000). Luminosite : octet 0x0A, copie dans pRK->base_brightness (0x13). Retour au titre : pG->System_flg (0x54) |= SYS_SOFT_RESET (0x04000000).
 void sync_game_options(GuestCpu& ctx, PadState& pad) {
     namespace g = nj::runtime::gfx;
+    if (!nj::runtime::ga_known(0x802E8AF8)) return;
     const uint32_t ss = static_cast<uint32_t>(nj::runtime::GameAddr{0x802E8AF8});
     if (ss < 0x80000000u || ss >= 0x81800000u) return;
     uint32_t cfg = ctx.mmu.read32(ss), w08 = ctx.mmu.read32(ss + 8);
@@ -186,7 +189,8 @@ void sync_game_options(GuestCpu& ctx, PadState& pad) {
     flag(g::g_game_set_reverse, 0x80000000u);
     flag(g::g_game_set_vibration, 0x08000000u);
     flag(g::g_game_set_knife, 0x04000000u);
-    if (g::g_game_set_brightness >= 0) {
+    if (const int k = nj::dev::knob("gbright", 0); k > 0 && (int)((w08 >> 8) & 0xFFu) != k) g::g_game_set_brightness = k;   // tests: knobs.txt gbright=<byte>
+    if (g::g_game_set_brightness >= 0 && (w08 & 0xFF00u)) {   // not before the game has filled its options: it would overwrite it
         const uint32_t v = (uint32_t)std::clamp(g::g_game_set_brightness, 64 - 30, 64 + 50);
         w08 = (w08 & ~0xFF00u) | (v << 8);
         dirty = true;
@@ -199,6 +203,7 @@ void sync_game_options(GuestCpu& ctx, PadState& pad) {
         ctx.mmu.write32(ss, cfg);
         ctx.mmu.write32(ss + 8, w08);
     }
+    if (!nj::runtime::ga_known(0x8005EF4C)) g::g_game_set_snd = -1;
     if (g::g_game_set_snd >= 0 && in_main_loop(ctx)) {   // le jeu change lui-meme de mode (SndSetOutputMode charge les donnees du mode)
         call_game(ctx, static_cast<uint32_t>(nj::runtime::GameAddr{0x8005EF4C}), {(uint32_t)g::g_game_set_snd, 0u});
         g::g_game_set_snd = -1;
@@ -212,8 +217,20 @@ void sync_game_options(GuestCpu& ctx, PadState& pad) {
     g::g_game_cur_reverse = (cfg & 0x80000000u) != 0;
     g::g_game_cur_vibration = (cfg & 0x08000000u) != 0;
     g::g_game_cur_knife = (cfg & 0x04000000u) != 0;
-    g::g_game_cur_brightness = (int)((w08 >> 8) & 0xFFu);
+    g::g_game_cur_brightness = ((w08 >> 8) & 0xFFu) ? (int)((w08 >> 8) & 0xFFu) : -1;   // 0: the game has not filled its options yet
     g::g_game_cur_snd = (int)(ctx.mmu.read32(ss + 0xC) >> 24);
+    {   // journal: the options as the game holds them, when they change
+        static uint32_t seen = 0xFFFFFFFFu;
+        const uint32_t now = (cfg & 0x8C000000u) | (w08 & 0xFF00u) | (uint32_t)(g::g_game_cur_snd & 0xFF);
+        if (now != seen) {
+            seen = now;
+            char t[128];
+            std::snprintf(t, sizeof t, "[Options] brightness=%u reverse=%d vibration=%d knife=%d sound=%d", (w08 >> 8) & 0xFFu, g::g_game_cur_reverse,
+                          g::g_game_cur_vibration, g::g_game_cur_knife, g::g_game_cur_snd);
+            nj::perf::event(t);
+            NJ_LOG << t << std::endl;
+        }
+    }
     {   // Retry possible : Status_flg[2] 0x8000 grise l'entree dans le menu du jeu (pG + 0x500C, +0xC sur les versions commerciales)
         const uint32_t pgp2 = ctx.mmu.read32(static_cast<uint32_t>(nj::runtime::GameAddr{0x80314BC8}));
         g::g_game_cur_retry_ok = heap_ptr(pgp2) ? ((ctx.mmu.read32(pgp2 + nj::runtime::pg(0x5014)) & 0x8000u) == 0 ? 1 : 0) : -1;

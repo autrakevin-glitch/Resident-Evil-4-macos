@@ -8,6 +8,7 @@
     {0x800579B4u, 0x80050DE8u, 0x80051A24u},  // cPlayer::move
     {0x80059D10u, 0x80053098u, 0x80053D4Cu},  // pl_R1_Aux
     {0x8005C698u, 0x80055944u, 0x8005661Cu},  // SndCall
+    {0x8005EF4Cu, 0x80057D2Cu, 0x00000000u},  // SndSetOutputMode (usa: same size, writes pSys+0xC)
     {0x80073CF8u, 0x80069760u, 0x8006A49Cu},  // DCFlushRange boucle
     {0x80073D00u, 0x80069768u, 0x8006A4A4u},  // DCFlushRange boucle fin
     {0x80078B38u, 0x8006E594u, 0x8006F450u},  // SelectThread inactif
@@ -25,10 +26,12 @@
     {0x80142F7Cu, 0x801166F8u, 0x801187C8u},  // gameInit
     {0x8014339Cu, 0x80116B48u, 0x80118CB4u},  // gameRoomInit
     {0x80149174u, 0x8011A25Cu, 0x8011C66Cu},  // IDSystem::unitPtr (usa : appel ; eur : appel)
+    {0x80152FC8u, 0x8012230Cu, 0x00000000u},  // main
     {0x801532D8u, 0x801225DCu, 0x80124AACu},  // vsync 1 (usa : motif ; eur : motif)
     {0x801532ECu, 0x801225F0u, 0x80124AC0u},  // vsync 1 fin (usa : motif ; eur : motif)
     {0x801532F4u, 0x801225F8u, 0x80124AC8u},  // vsync 2 (usa : motif ; eur : motif)
     {0x80153304u, 0x80122608u, 0x80124AD8u},  // vsync 2 fin (usa : motif -2 ; eur : motif -2)
+    {0x8015333Cu, 0x80122634u, 0x00000000u},  // main, end
     {0x8015394Cu, 0x80122A84u, 0x80125018u},  // GetSystemVcnt
     {0x80153960u, 0x80122A98u, 0x8012502Cu},  // GetSystemVcnt fin
     {0x801542E0u, 0x801233C8u, 0x801259B8u},  // MemCreateHeap (usa : appel ; eur : appel)
@@ -38,6 +41,8 @@
     {0x8015C878u, 0x80128AD0u, 0x8012B158u},  // cModel::getPartsPtr (usa : appel ; eur : appel)
     {0x8015D088u, 0x80128DE8u, 0x8012B480u},  // MotionSetCore
     {0x8015DA98u, 0x801297C4u, 0x8012BE5Cu},  // MotionMove
+    {0x8015E34Cu, 0x8012A078u, 0x00000000u},  // MotionMoveCore (usa: what MotionMoveSub calls)
+    {0x8015F468u, 0x8012AF34u, 0x00000000u},  // MotionSequenceCtrl (usa: called after MotionMoveCore)
     {0x80173A98u, 0x8013DB94u, 0x80140260u},  // cPlayer::setDamage
     {0x80175A7Cu, 0x8013FA6Cu, 0x80142290u},  // cMot3::move
     {0x80178494u, 0x801423B4u, 0x80144CD4u},  // joyKamae
@@ -56,6 +61,7 @@
     {0x80271A88u, 0x802138E0u, 0x802182C0u},  // ItemMgr
     {0x80271F34u, 0x80213D74u, 0x80218758u},  // cMes
     {0x80271F38u, 0x80213D78u, 0x8021875Cu},  // cMes.mes (usa : voisin 80271F34 ; eur : voisin 80271F34)
+    {0x802767C0u, 0x80218600u, 0x00000000u},  // OptScrn (usa: what the pause menu gives to OptionScreen::move)
     {0x80276844u, 0x80218650u, 0x8021D888u},  // mot3
     {0x8027692Cu, 0x80218738u, 0x8021D970u},  // m3r
     {0x80277F10u, 0x802192E4u, 0x8021E51Cu},  // SubScreenWk
@@ -71,6 +77,7 @@
     {0x802DFF78u, 0x8027F488u, 0x802846C8u},  // Game (usa : voisin 802DFE98 ; eur : voisin 802DFE98)
     {0x802E020Cu, 0x8027F5DCu, 0x8028481Cu},  // IdSys
     {0x802E0478u, 0x8027F7D4u, 0x80284A14u},  // Global (usa : voisin 802E0464 ; eur : voisin 802E0464)
+    {0x802E8AF8u, 0x80287E58u, 0x8028D098u},  // SystemSave (usa: what pSys, 802B2284, points to in the DOL; eur: next to Joy)
     {0x802E8B30u, 0x80287E90u, 0x8028D0D0u},  // Joy
     {0x802E94D0u, 0x80288830u, 0x8028DA70u},  // Key
     {0x802E982Cu, 0x80288B0Cu, 0x8028DDB4u},  // ModInfoMgr

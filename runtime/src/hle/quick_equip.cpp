@@ -34,9 +34,8 @@ const char* equip(GuestCpu& ctx, uint16_t id) {
     const uint32_t ret_main = heap(up) ? m.read32(up + 4) : 0;
     const uint32_t main0 = kMain, main1 = kMainEnd;
     if (!main0 || !main1 || ret_main < main0 || ret_main >= main1) return "hors boucle principale";
-    for (uint32_t f : {(uint32_t)kSearch, (uint32_t)kArm, (uint32_t)kWepNo, (uint32_t)kWepType, (uint32_t)kSndBlkStop,
-                       (uint32_t)kSubScrCheck, (uint32_t)kWepRelease, (uint32_t)kWepLoad, (uint32_t)kWepInit})
-        if (!f) return "adresse inconnue dans cette version";
+    for (const GameAddr& f : {kSearch, kArm, kWepNo, kWepType, kSndBlkStop, kSubScrCheck, kWepRelease, kWepLoad, kWepInit, kMain, kMainEnd})
+        if (!ga_known(f.debug)) return "adresse inconnue dans cette version";
     const uint32_t g = m.read32(kPG), pl = m.read32(kPPL), im = kItemMgr;
     if (!heap(g) || !heap(pl)) return "pas en jeu";
     if (m.read8(g + pg(0x4FB8)) == 1) return "Ashley jouable";

@@ -1262,7 +1262,7 @@ void arm_control(GuestCpu& cpu, uint32_t pl) {
         }
         g_arm_type = want;
     }
-    if (g_arm_busy && m.read32(g_arm_mot) != 0) {
+    if (g_arm_busy && m.read32(g_arm_mot) != 0 && nj::runtime::ga_known(kFnMotionMoveCore.debug) && nj::runtime::ga_known(kFnMotionSeqCtrl.debug)) {
         trace("MotionMoveCore", 0, pl);
         cpu.gpr[3] = pl;
         cpu.gpr[4] = g_arm_mot;

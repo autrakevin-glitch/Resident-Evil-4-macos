@@ -1587,7 +1587,7 @@ void menu_frame(SDL_Window *window) {
             static int gi_rev = 0, gi_knife = 0, gi_bright = 0;
             gi_rev = pending(g_game_set_reverse, g_game_cur_reverse);
             gi_knife = pending(g_game_set_knife, g_game_cur_knife);
-            gi_bright = pending(g_game_set_brightness, g_game_cur_brightness) - 64;
+            gi_bright = std::clamp((g_game_set_brightness >= 0 ? g_game_set_brightness : g_game_cur_brightness >= 0 ? g_game_cur_brightness : 64) - 64, -30, 50);
             static auto game_ready = [] { return g_game_cur_brightness >= 0; };
             for (auto &cc : cats) {
                 if (std::strcmp(cc.label, "Controls") != 0) continue;

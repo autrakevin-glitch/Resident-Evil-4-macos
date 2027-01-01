@@ -29,7 +29,7 @@ This counts goals, not the effort each one takes.
 - [x] Boots and runs at 30 fps, the game's original frame rate
 - [x] Keyboard input
 - [x] Key and mouse bindings in the F10 menu
-- [x] Controller support
+- [x] Controller support (tested with a PS4 controller)
 - [x] Mouse aiming with guns
 - [x] Mouse control for the knife
 - [x] On-screen aim cursor
@@ -49,7 +49,7 @@ This counts goals, not the effort each one takes.
 
 ## Controls
 
-**Controller:** connect it and play. It was played with one controller on the test Mac; other models were not tried. **F10 > Controls** has the button mapping and the vibration.
+**Controller:** connect it and play. Tested with a PS4 controller (DualShock 4) on the test Mac; other models were not tried. **F10 > Controls** has the button mapping and the vibration.
 
 **Keyboard and mouse:** default keys. Each action takes up to two keys, mouse buttons or wheel notches; change them in **F10 > Controls** (**Keyboard and mouse** in the Classic menu), which also has the mouse speed. They are saved in `input.ini`.
 

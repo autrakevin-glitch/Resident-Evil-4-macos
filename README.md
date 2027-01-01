@@ -15,12 +15,12 @@ Tested on an M1 MacBook Pro (8 GB) from a clean clone:
 - Keyboard and mouse: every action has its own key or mouse button (see [Controls](#controls)). Mouse aiming works for guns and the knife (USA retail disc).
 - Known issues: occasional short stalls, mostly when entering an area for the first time; plants that pass very close to the camera can show dark patches around them (seen when Leon dodges the boulder, with OpenGL and Metal; not compared with a console).
 
-Not tested yet: a full playthrough, the shop and the files screen with native Metal, Ashley's sections with the keyboard, the quick-time actions beyond the two boulders and the scene in the cabin with Luis, and real gamepads with this version. The island (disc 2) was only reached by jumping to its rooms in a test build, not by playing up to it.
+Not tested yet: a full playthrough, the shop and the files screen with native Metal, Ashley's sections with the keyboard, and the quick-time actions beyond the two boulders and the scene in the cabin with Luis. The island (disc 2) was only reached by jumping to its rooms in a test build, not by playing up to it.
 
 <!-- NJ_PROGRESS -->
 ## Progress
 
-`█████████████████░░░` **15 of 18 goals (83%)**
+`██████████████████░░` **17 of 19 goals (89%)**
 
 This counts goals, not the effort each one takes.
 
@@ -29,6 +29,7 @@ This counts goals, not the effort each one takes.
 - [x] Boots and runs at 30 fps, the game's original frame rate
 - [x] Keyboard input
 - [x] Key and mouse bindings in the F10 menu
+- [x] Controller support
 - [x] Mouse aiming with guns
 - [x] Mouse control for the knife
 - [x] On-screen aim cursor
@@ -48,7 +49,9 @@ This counts goals, not the effort each one takes.
 
 ## Controls
 
-Default keys. Each action takes up to two keys, mouse buttons or wheel notches; change them in **F10 > Controls** (**Keyboard and mouse** in the Classic menu), which also has the mouse speed. They are saved in `input.ini`.
+**Controller:** connect it and play. It was played with one controller on the test Mac; other models were not tried. **F10 > Controls** has the button mapping and the vibration.
+
+**Keyboard and mouse:** default keys. Each action takes up to two keys, mouse buttons or wheel notches; change them in **F10 > Controls** (**Keyboard and mouse** in the Classic menu), which also has the mouse speed. They are saved in `input.ini`.
 
 The prompts of the game show your own keys (**F10 > Controls > Button prompts**): **Automatic** follows the last device you used, **Keyboard and mouse** and **GameCube** always show the same. The keys are drawn by the port. The pages of the game's own manual still show the GameCube pad, because the pad is part of their picture.
 

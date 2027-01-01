@@ -3,8 +3,8 @@
 # Needs CMake and Apple's Command Line Tools. What goes in is the engine of this repository, compiled, its headers and the licences:
 # nothing from a disc, and no code translated from the game.
 set -e
-VERSION=0.2.0 TEST=1
-A=${0:A:h}; R=${A:h}; T=${${1:-$R/_port_build_app}:A}; B=$T/build; N="$T/Hey, Stranger.app"; DMG="$T/Hey-Stranger-$VERSION-test$TEST.dmg"; mkdir -p "$T"
+VERSION=0.3.0 BUILD=1
+A=${0:A:h}; R=${A:h}; T=${${1:-$R/_port_build_app}:A}; B=$T/build; N="$T/Hey, Stranger.app"; DMG="$T/Hey-Stranger-$VERSION.dmg"; mkdir -p "$T"
 [[ -e "$N" ]] && mv "$N" "$T/before-$(date +%Y%m%d-%H%M%S).app"
 # The paths of this Mac stay out of the programs.
 MAP="-ffile-prefix-map=$T=. -ffile-prefix-map=$R=."
@@ -34,7 +34,7 @@ plist() { cat <<Q
 <key>CFBundleName</key><string>Hey, Stranger</string><key>CFBundleDisplayName</key><string>Hey, Stranger</string>
 <key>CFBundleIdentifier</key><string>io.github.autrakevin-glitch.hey-stranger$1</string><key>CFBundleExecutable</key><string>$2</string>
 <key>CFBundleIconFile</key><string>icono</string><key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleShortVersionString</key><string>$VERSION</string><key>CFBundleVersion</key><string>$TEST</string>
+<key>CFBundleShortVersionString</key><string>$VERSION</string><key>CFBundleVersion</key><string>$BUILD</string>
 <key>LSMinimumSystemVersion</key><string>13.0</string><key>LSApplicationCategoryType</key><string>public.app-category.games</string>
 <key>NSHighResolutionCapable</key><true/>
 <key>NSDocumentsFolderUsageDescription</key><string>Para leer la imagen de tu disco. To read your disc image.</string>

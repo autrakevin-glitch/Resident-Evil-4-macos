@@ -3,8 +3,8 @@
 # Needs CMake and Apple's Command Line Tools. What goes in is the engine of this repository, compiled, its headers and the licences:
 # nothing from a disc, and no code translated from the game.
 set -e
-VERSION=0.1.0 TEST=1
-A=${0:A:h}; R=${A:h}; T=${${1:-$R/_port_build_app}:A}; B=$T/build; N="$T/Hey, Stranger.app"; DMG="$T/Hey-Stranger-$VERSION-test.$TEST.dmg"; mkdir -p "$T"
+VERSION=0.2.0 TEST=1
+A=${0:A:h}; R=${A:h}; T=${${1:-$R/_port_build_app}:A}; B=$T/build; N="$T/Hey, Stranger.app"; DMG="$T/Hey-Stranger-$VERSION-test$TEST.dmg"; mkdir -p "$T"
 [[ -e "$N" ]] && mv "$N" "$T/before-$(date +%Y%m%d-%H%M%S).app"
 # The paths of this Mac stay out of the programs.
 MAP="-ffile-prefix-map=$T=. -ffile-prefix-map=$R=."

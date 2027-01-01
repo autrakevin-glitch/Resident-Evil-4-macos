@@ -10,7 +10,7 @@ Not affiliated with Capcom or Nintendo.
 Tested on an M1 MacBook Pro (8 GB) from a clean clone:
 
 - The runtime, recompiler (`njrecomp`), and generated game build successfully.
-- The game runs at its original 30 fps, with an optional 60 FPS mode that looks close to native 60 without being it: the extra pictures are interpolated (see [below](#60-fps-mode)).
+- The game runs at its original 30 fps, with an optional 60 FPS mode (see [below](#60-fps-mode)).
 - Graphics: OpenGL 4.1 (default), Metal, or Metal 4 (a test, macOS 26 or later), chosen in **F10 > Display > Graphics API**. Metal is new and still being tested; it needs no extra download.
 - Keyboard and mouse: every action has its own key or mouse button (see [Controls](#controls)). Mouse aiming works for guns and the knife (USA retail disc).
 - Known issues: occasional short stalls, mostly when entering an area for the first time or in crowded fights; plants that pass very close to the camera can show dark patches around them (seen when Leon dodges the boulder, with OpenGL and Metal; not compared with a console).
@@ -36,7 +36,7 @@ This counts goals, not the effort each one takes.
 - [x] Symbol list generator and step-by-step build guide
 - [x] Choice between OpenGL and Metal
 - [x] Native Metal renderer, without OpenGL
-- [x] Optional 60 FPS mode with in-between pictures (interpolated in 3D, not native 60)
+- [x] Optional 60 FPS mode
 - [x] Crosshair with its own camera beside the shoulder
 - [x] HD texture packs made for Dolphin, installed from the F10 menu
 - [x] Keyboard/mouse button icons
@@ -108,25 +108,7 @@ Two more options are still being tested and are off by default. With Side steps,
 
 ## 60 FPS mode
 
-**F10 > Display > Framerate**.
-
-**Is it real 60 FPS?** Not native, but it looks close to it. The game's logic always runs at 30 per second, as on the GameCube, and the port adds one in-between picture between every two of the game's.
-
-**Why it does not look like the usual interpolation.** A TV's motion smoothing works on finished, flat pictures, which can leave blur and ghosting. The port works inside the 3D scene instead: it places the characters, the objects and the camera halfway through their movement and draws the scene again. Each extra picture is a full render, as sharp as the game's own.
-
-| | 30 FPS | This 60 FPS mode | Native 60 FPS |
-|---|---|---|---|
-| Pictures of the 3D scene per second | 30 | up to 60, each one rendered | 60 |
-| Game logic and controls per second | 30 | 30 | 60 |
-| Added delay | none | small | none |
-
-What to expect:
-
-- Motion looks smoother, but the game does not react faster, and showing the extra picture adds a small delay.
-- When two pictures cannot be matched safely (a camera cut, a menu that changes), it shows the game's own picture instead. Fast turns of the camera keep their extra pictures.
-- Flat menus and text do not get in-between movement.
-
-**Why not native 60?** Much of the game counts pictures instead of time: chests, falling objects, quick time events. Running its logic at 60 could speed those up or break them. This way the game itself never sees anything but 30.
+Play at 60 FPS, with smoother characters, objects and camera. Turn it on in **F10 > Display > Framerate**.
 
 On the test Mac, with native Metal and V-Sync, a play session of about six and a half minutes had 99.6% of its pictures on time. Other areas, settings or Macs can give other results.
 

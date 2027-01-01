@@ -37,6 +37,7 @@
 #include "runtime/perf_journal.h"
 #include "runtime/report.h"
 #include "../core/metal_native.h"
+#include "../core/perf_figures.h"
 #include "common/gl.h"
 
 using namespace nj::runtime;
@@ -842,6 +843,7 @@ void gx_native_pump() {
         if (nj::native::frame_blit(0, nj::runtime::gfx::efb_h() - 480 * s, 640 * s, 480 * s)) {
             ++g_st_frames;
             ++nj::runtime::gfx::g_game_images;
+            nj::runtime::perf::picture_drawn(1000.0f / 30, 0);
             if (g_st_frames % 300 == 0) {   // diagnostic N3 : l'image du coeur apres copie dans la zone presentee
                 GLint fb = 0;
                 glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &fb);

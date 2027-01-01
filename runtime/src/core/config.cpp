@@ -239,6 +239,20 @@ void Config::load(const std::string &path) {
   if (auto v = la["color"].value<int64_t>()) laser_color = (int)std::clamp<int64_t>(*v, 0, 4);
   if (auto v = la["opacity"].value<int64_t>()) laser_opacity = (int)std::clamp<int64_t>(*v, 10, 100);
 
+  auto pc = t["performance_counter"];
+  if (auto v = pc["show"].value<bool>()) g::g_show_fps = *v;
+  auto count = [&](const char *key, int &to, int lo, int hi) { if (auto v = pc[key].value<int64_t>()) to = (int)std::clamp<int64_t>(*v, lo, hi); };
+  count("style", counter_style, 0, CounterStyles - 1);
+  count("place", counter_place, 0, 4);
+  count("size", counter_size, 50, 200);
+  count("opacity", counter_opacity, 20, 100);
+  count("color", counter_color, 0, 3);
+  count("when", counter_when, 0, 1);
+  count("refresh_rate", counter_hz, 0, 1);
+  for (int i = 0; i < CounterParts; ++i) count(kCounterPartKeys[i], counter_parts[i], 0, 1);
+  if (const char *e = NJ_ENV("NJ_COUNTER"))   // tests: style,place,size,when,color,hz
+    std::sscanf(e, "%d,%d,%d,%d,%d,%d", &counter_style, &counter_place, &counter_size, &counter_when, &counter_color, &counter_hz);
+
   auto wa = t["wii_aiming"];
   if (auto v = wa["sensitivity"].value<double>(); v && *v > 0) wii_sensitivity = (float)*v;
   if (auto v = wa["edge_turn"].value<bool>()) wii_edge_turn = *v;

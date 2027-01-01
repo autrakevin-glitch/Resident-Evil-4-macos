@@ -36,7 +36,7 @@ void vibration(const Ctx &c, int level);                            // 0 non, 1 
 void touch_buttons(const Ctx &c, int style, int opacity, int simple, int size, int action_always);
 // Display / Graphics
 void screen_fit(const Ctx &c, float screen_w, float screen_h, int aspect43, int fit, int ratio);
-void fps_corner(const Ctx &c, int on);
+void game_picture(const Ctx &c);   // as it was when the menu opened
 // Boutons de manette du jeu (HUD) : lus chez le joueur, donc seulement le style GameCube ; un autre style n'a pas d'image reelle.
 void button_icons(const Ctx &c, const IconSet &s, int style);   // style : 0 GameCube (boutons du HUD), 4 mobile (atlas tactile) ; les autres n'ont pas d'image reelle
 

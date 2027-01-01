@@ -15,6 +15,9 @@ enum class Backend { OpenGL, MetalNative, Metal4 };
 const char *backend_name(Backend b);                  // as in config.toml and NJ_GRAPHICS
 Backend backend_from_name(const std::string &name);   // unknown: OpenGL
 
+// Names of Config::counter_parts in config.toml.
+inline constexpr const char *kCounterPartKeys[] = {"graph", "picture_time", "engine", "on_time", "gpu", "cpu", "memory"};
+
 // Particularites d'un jeu (toutes a zero pour RE4 : valeurs par defaut du runtime).
 struct TitleProfile {
   uint32_t callback_stack_top = 0;
@@ -69,6 +72,18 @@ class Config {
   // laser of the weapons, without the crosshair ([laser])
   int laser_color = 0;         // 0 red, the game's own; 1 white, 2 green, 3 cyan, 4 yellow
   int laser_opacity = 100;     // %
+
+  // performance counter ([performance_counter]; drawn by launcher/fps_counter.cpp; on or off: gfx::g_show_fps)
+  enum CounterStyle { CounterNumber, CounterPill, CounterGraph, CounterPanel, CounterBar, CounterMenu, CounterGauge, CounterClassic, CounterStyles };
+  enum CounterPart { PartGraph, PartMs, PartEngine, PartOnTime, PartGpu, PartCpu, PartMemory, CounterParts };
+  int counter_style = CounterPill;
+  int counter_place = 2;       // 0 top left, 1 top centre, 2 top right, 3 bottom left, 4 bottom right
+  int counter_size = 100;      // %
+  int counter_opacity = 90;    // %
+  int counter_color = 0;       // 0 by how the game is doing, 1 white, 2 gold, 3 green
+  int counter_when = 0;        // 0 always, 1 only when the game slows down
+  int counter_hz = 0;          // the refresh rate of the display as well
+  int counter_parts[CounterParts] = {1, 1, 1, 1, 1, 1, 1};   // what the full panel and the top bar show
 
   // visee Wii ([wii_aiming], reprise de wii_aiming.ini du mod UHD)
   float wii_sensitivity = 1.0f;    // vitesse du curseur

@@ -117,6 +117,9 @@ bool host_video_open(HostVideo &hv) {
   // la barre d accueil est estompee et il faut balayer deux fois pour quitter.
   SDL_SetHint("SDL_IOS_HIDE_HOME_INDICATOR", "2");
 #endif
+  // Tests: the whole game with a window that never shows, no icon in the Dock and no focus taken from the programs in use.
+  const bool hidden = NJ_ENV("NJ_HIDDENWINDOW") != nullptr;
+  if (hidden) SDL_SetHint(SDL_HINT_MAC_BACKGROUND_APP, "1");
   if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO | SDL_INIT_GAMECONTROLLER | SDL_INIT_HAPTIC) != 0) {
     NJ_ERR << "SDL_Init : " << SDL_GetError() << "\n";
     return false;
@@ -125,8 +128,8 @@ bool host_video_open(HostVideo &hv) {
   log_display();
 
   const Config &cfg = Config::get();
-  uint32_t flags = SDL_WINDOW_SHOWN | SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI | SDL_WINDOW_OPENGL;
-  if (cfg.fullscreen)
+  uint32_t flags = (hidden ? SDL_WINDOW_HIDDEN : SDL_WINDOW_SHOWN) | SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI | SDL_WINDOW_OPENGL;
+  if (cfg.fullscreen && !hidden)
     flags |= SDL_WINDOW_FULLSCREEN_DESKTOP;
 #ifdef NJ_MOBILE
   flags |= SDL_WINDOW_FULLSCREEN;   // plein ecran immersif, la taille demandee est ignoree

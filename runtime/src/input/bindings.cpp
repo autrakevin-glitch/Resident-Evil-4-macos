@@ -43,6 +43,7 @@ const Action kActions[ActCount] = {
     {"INVENTORY", N_("Inventory"), GOther, nullptr, S | M, false, lk(LK_SSCRN), {"TAB", "I"}},
     {"MAP", N_("Map"), GOther, nullptr, S | M, false, lk(LK_MAP), {"M", nullptr}},
     {"PAUSE", N_("Options (pause)"), GOther, nullptr, S, false, lk(LK_OPTION), {"ESCAPE", "P"}},
+    {"PERFORMANCE_COUNTER", N_("Performance counter"), GOther, N_("Shows or hides the counter of pictures per second."), S | C | M, false, 0, {"F9", nullptr}},
     {"LOOK_UP", N_("Look up"), GCam, N_("For looking around without the mouse."), S, true, 0, {nullptr, nullptr}},
     {"LOOK_DOWN", N_("Look down"), GCam, N_("For looking around without the mouse."), S, true, 0, {nullptr, nullptr}},
     {"LOOK_LEFT", N_("Look left"), GCam, N_("For looking around without the mouse."), S, true, 0, {nullptr, nullptr}},
@@ -201,6 +202,7 @@ int find_conflict(const Keymap& m, int a, const Source& s) {
 bool read_keymap(const std::string& path, Keymap& m, int* lines) {
     m = default_keymap();
     int n = 0;
+    bool seen_counter = false;
     std::ifstream f(path, std::ios::binary);
     if (f) {
         bool in_kb = false, menus = false, known_part = false;
@@ -233,6 +235,7 @@ bool read_keymap(const std::string& path, Keymap& m, int* lines) {
             if ((s.kind == Source::None && !(none && ours)) || source_reserved(s)) continue;   // unreadable: the default stays
             if (!seen[act]) {
                 seen[act] = true;
+                seen_counter = seen_counter || act == ActCounter;
                 for (Source& o : m.slot[act]) o = Source{};
             }
             ++n;
@@ -242,6 +245,8 @@ bool read_keymap(const std::string& path, Keymap& m, int* lines) {
             if (!have && used[act] < kSlots) m.slot[act][used[act]++] = s;
         }
     }
+    for (Source& s : m.slot[ActCounter])   // a file older than this action: its key may already do something else
+        if (!seen_counter && find_conflict(m, ActCounter, s) >= 0) s = Source{};
     if (lines) *lines = n;
     if (n == 0) m = default_keymap();
     return n > 0;

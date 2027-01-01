@@ -112,6 +112,27 @@ bool event(const SDL_Event &e) {
     return true;
 }
 
+rm::Option row(int a) {
+    const in::Action &d = in::action(a);
+    rm::Option o;
+    o.label = d.label;
+    o.kind = rm::Kind::Keys;
+    const bool waiting = g.act == a && g.other < 0;
+    o.hint = waiting ? (g.refused ? "That key belongs to the port or to the system. Choose another one, or Esc to cancel." : "Press the new key, mouse button or wheel. Esc cancels.")
+                     : (d.hint ? d.hint : "Click a box (or Enter) to change it. Right click (or Delete) empties it.");
+    o.cell_fn = [a, waiting](int k) -> std::string {
+        if (waiting && g.slot == k) return std::fmod(ImGui::GetTime(), 0.8) < 0.5 ? std::string("...") : std::string(" ");
+        return shown(in::keymap().slot[a][k]);
+    };
+    o.cell_act = [a](int k, bool clear) {
+        if (clear) { in::keymap_assign(a, k, {}); return; }
+        g = Wait{};
+        g.act = a;
+        g.slot = k;
+    };
+    return o;
+}
+
 rm::Category category() {
     rm::Category c;
     c.label = "Keyboard and mouse";
@@ -193,23 +214,7 @@ rm::Category category() {
     for (int a = 0; a < in::ActCount; ++a) {
         const in::Action &d = in::action(a);
         if (d.group != group) title(group = d.group);
-        rm::Option o;
-        o.label = d.label;
-        o.kind = rm::Kind::Keys;
-        const bool waiting = g.act == a && g.other < 0;
-        o.hint = waiting ? (g.refused ? "That key belongs to the port or to the system. Choose another one, or Esc to cancel." : "Press the new key, mouse button or wheel. Esc cancels.")
-                         : (d.hint ? d.hint : "Click a box (or Enter) to change it. Right click (or Delete) empties it.");
-        o.cell_fn = [a, waiting](int k) -> std::string {
-            if (waiting && g.slot == k) return std::fmod(ImGui::GetTime(), 0.8) < 0.5 ? std::string("...") : std::string(" ");
-            return shown(in::keymap().slot[a][k]);
-        };
-        o.cell_act = [a](int k, bool clear) {
-            if (clear) { in::keymap_assign(a, k, {}); return; }
-            g = Wait{};
-            g.act = a;
-            g.slot = k;
-        };
-        c.options.push_back(o);
+        c.options.push_back(row(a));
     }
     title("Reset");
     rm::Option r;

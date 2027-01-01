@@ -2,6 +2,7 @@
 #include "metal_native.h"
 #include "gl_backend.h"
 #include "metal_internal.h"
+#include "perf_figures.h"
 
 #include "runtime/config.h"
 #include "runtime/env.h"
@@ -609,7 +610,13 @@ void present() {
       [b endEncoding];
     }
 
-    [s->drawable addPresentedHandler:^(id<MTLDrawable> d) { on_shown(d.presentedTime); }];
+    const float due = perf::take_new();
+    static const bool unseen = NJ_ENV("NJ_HIDDENWINDOW") != nullptr;   // tests: nothing reaches the display
+    const double sent_at = unseen ? CACurrentMediaTime() : 0;
+    [s->drawable addPresentedHandler:^(id<MTLDrawable> d) {
+      on_shown(d.presentedTime);
+      if (d.presentedTime > 0 || sent_at > 0) perf::picture_shown(d.presentedTime > 0 ? d.presentedTime : sent_at, due);
+    }];
     [s->commands presentDrawable:s->drawable];
     dispatch_semaphore_t slots = s->free_slots;
     [s->commands addCompletedHandler:^(id<MTLCommandBuffer> c) {
@@ -618,6 +625,7 @@ void present() {
         std::lock_guard<std::mutex> l(p.m);
         p.gpu_ms += (c.GPUEndTime - c.GPUStartTime) * 1000.0;
         ++p.gpu_n;
+        perf::gpu_time((c.GPUEndTime - c.GPUStartTime) * 1000.0, true);
         if (c.status == MTLCommandBufferStatusError && ++p.errors <= 5) {
           NJ_ERR << "[METAL-N] GPU error: " << c.error.localizedDescription.UTF8String << std::endl;
         }

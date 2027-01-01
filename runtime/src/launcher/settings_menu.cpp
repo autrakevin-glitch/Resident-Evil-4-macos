@@ -10,6 +10,9 @@
 #include "i18n.h"
 #include "crosshair_notice.h"
 #include "crosshair_view.h"
+#include "fps_counter.h"
+#include "../core/perf_figures.h"
+#include "input/re4_context.h"
 #include "input/touch_overlay.h"
 #include "input/touch_source.h"
 #include "ui_fonts.h"
@@ -362,6 +365,14 @@ void save_config(SDL_Window *window) {
                                       {"opacity", std::to_string(cf.crosshair_opacity)}, {"sway", std::to_string(cf.crosshair_sway)},
                                       {"notice", cf.crosshair_notice ? "true" : "false"}});
     }
+    {
+        const auto &cf = Config::get();
+        std::vector<std::pair<std::string, std::string>> to = {
+            {"show", g_show_fps ? "true" : "false"}, {"style", std::to_string(cf.counter_style)}, {"place", std::to_string(cf.counter_place)}, {"size", std::to_string(cf.counter_size)},
+            {"opacity", std::to_string(cf.counter_opacity)}, {"color", std::to_string(cf.counter_color)}, {"when", std::to_string(cf.counter_when)}, {"refresh_rate", std::to_string(cf.counter_hz)}};
+        for (int i = 0; i < Config::CounterParts; ++i) to.push_back({kCounterPartKeys[i], std::to_string(cf.counter_parts[i])});
+        write_section("[performance_counter]", to);
+    }
     write_section("[camera]", {{"field_of_view", std::to_string(Config::get().field_of_view)}, {"distance", std::to_string(Config::get().camera_distance)}});
     write_section("[laser]", {{"color", std::to_string(Config::get().laser_color)}, {"opacity", std::to_string(Config::get().laser_opacity)}});
     write_section("[player]", {{"character", std::to_string(g_character)}});
@@ -469,6 +480,7 @@ void init_imgui(SDL_Window *window) {
         io.Fonts->AddFontDefault(&c);
     }
     for (int i = 0; i < nj::rmenu::style_count() && i < kMaxStyles; ++i) g_fonts[i] = nj::rmenu::theme_fonts(io, i, px);
+    fps_counter::add_fonts(io, px);
     nj::ui_gpu::imgui_init(window);
     if (prev) ImGui::SetCurrentContext(prev);
 }
@@ -492,6 +504,7 @@ void set_open(bool open) {
     SDL_SetHint(SDL_HINT_TOUCH_MOUSE_EVENTS, open ? "1" : "0");
     SDL_SetRelativeMouseMode(SDL_FALSE);   // positions absolues pour les touchers traduits (13/10)
 #else
+    if (NJ_ENV("NJ_HIDDENWINDOW")) return;   // tests: the mouse belongs to whoever is using the computer
     // Le jeu tient la souris en mode relatif ; le menu a besoin d'un vrai curseur.
     SDL_SetRelativeMouseMode(open ? SDL_FALSE : SDL_TRUE);
     SDL_ShowCursor(open ? SDL_ENABLE : SDL_DISABLE);
@@ -519,6 +532,18 @@ static void menu_device(const SDL_Event &e) {
     else if (e.type == SDL_CONTROLLERBUTTONDOWN || (e.type == SDL_CONTROLLERAXISMOTION && std::abs((int)e.caxis.value) > 16000)) s_menu_keys = false;
 }
 
+static bool counter_key(const SDL_Event &e) {
+    namespace in = nj::runtime::input;
+    in::Source s;
+    if (e.type == SDL_KEYDOWN && !e.key.repeat) s = {in::Source::Key, (int)e.key.keysym.scancode};
+    else if (e.type == SDL_MOUSEBUTTONDOWN) s = {in::Source::MouseButton, (int)e.button.button};
+    else if (e.type == SDL_MOUSEWHEEL && e.wheel.y != 0) s = {(e.wheel.y > 0) != (e.wheel.direction == SDL_MOUSEWHEEL_FLIPPED) ? in::Source::WheelUp : in::Source::WheelDown, 0};
+    if (s.kind == in::Source::None) return false;
+    for (const in::Source &o : in::keymap().slot[in::ActCounter])
+        if (o == s) return true;
+    return false;
+}
+
 void menu_event(const void *ev) {
     const SDL_Event &e = *static_cast<const SDL_Event *>(ev);
     menu_device(e);
@@ -527,6 +552,10 @@ void menu_event(const void *ev) {
     if (e.type == SDL_KEYDOWN && !e.key.repeat && (e.key.keysym.scancode == SDL_SCANCODE_F10 || e.key.keysym.sym == SDLK_F10)) {
         set_open(!g_menu_open);
         return;
+    }
+    if (!g_menu_open && counter_key(e)) {
+        g_show_fps = !g_show_fps;
+        if (SDL_Window *w = SDL_GetWindowFromID(e.type == SDL_KEYDOWN ? e.key.windowID : e.type == SDL_MOUSEWHEEL ? e.wheel.windowID : e.button.windowID)) save_config(w);
     }
     if ((g_menu_open || g_title_home) && g_ctx) {   // le menu ou l'ecran d'accueil (18/11)
         ImGuiContext *prev = ImGui::GetCurrentContext();
@@ -1187,12 +1216,85 @@ std::vector<rm::Category> sections_of(std::vector<rm::Category> cats) {
 }
 }  // namespace
 
+namespace {
+
+fps_counter::Look counter_look(SDL_Window *window) {
+    namespace rm = nj::rmenu;
+    fps_counter::Look l;
+    static const int modern = rm::style_of_id("modern");
+    l.text = g_fonts[modern];
+    l.menu = g_fonts[g_menu_style];
+    l.theme = l.menu.text ? rm::theme(g_menu_style) : nullptr;
+    l.menu_style = g_menu_style;
+    l.engine = !metal_native::active() ? "OpenGL" : metal_native::metal4_active() ? "Metal 4" : "Metal";
+    static int hz = 0;
+    static Uint32 asked = 0;
+    if (!asked || SDL_GetTicks() - asked > 5000) {   // the window may have gone to another display
+        asked = std::max<Uint32>(1, SDL_GetTicks());
+        SDL_DisplayMode mode;
+        const int i = window ? SDL_GetWindowDisplayIndex(window) : 0;
+        hz = SDL_GetCurrentDisplayMode(std::max(i, 0), &mode) == 0 ? mode.refresh_rate : 0;
+    }
+    l.hz = hz;
+    return l;
+}
+
+// The group of F10 > Display. What does nothing in the chosen style is not there.
+void counter_rows(nj::rmenu::Category &c, int &show) {
+    namespace rm = nj::rmenu;
+    auto &cf = Config::get();
+    const auto row = [&](const char *label, rm::Kind kind, int *v, const char *hint) -> rm::Option & {
+        rm::Option o;
+        o.label = label; o.kind = kind; o.value = v; o.hint = hint;
+        c.options.push_back(o);
+        return c.options.back();
+    };
+    const auto names = [](rm::Option &o, const char *const *n, int count) { o.names = n; o.n = count; };
+    row("Performance counter", rm::Kind::Title, nullptr, nullptr);
+    row("Show the counter", rm::Kind::Toggle, &show, "How many new pictures per second the game shows, measured while you play. The same picture shown twice counts once.");
+    if (show) {
+        static const char *const styles[] = {N_("Number"), N_("Pill"), N_("Graph"), N_("Full panel"), N_("Top bar"), N_("Match the menu"), N_("Gauge"), N_("Classic")};
+        static const char *const places[] = {N_("Top left"), N_("Top centre"), N_("Top right"), N_("Bottom left"), N_("Bottom right")};
+        static const char *const colors[] = {N_("Automatic"), N_("White"), N_("Gold"), N_("Green")};
+        static const char *const when[] = {N_("Always"), N_("Only when it drops")};
+        names(row("Counter style", rm::Kind::Choice, &cf.counter_style, "How the counter looks. Match the menu takes the colours and the letters of the menu style."), styles, Config::CounterStyles);
+        if (cf.counter_style != Config::CounterBar)
+            names(row("Counter position", rm::Kind::Choice, &cf.counter_place, "At the bottom right it goes above the life and ammunition of the game."), places, 5);
+        rm::Option &size = row("Counter size", rm::Kind::Slider, &cf.counter_size, "Size of the counter, in percent.");
+        size.lo = 50; size.hi = 200; size.step = 10;
+        rm::Option &opacity = row("Counter opacity", rm::Kind::Slider, &cf.counter_opacity, "How solid the counter is, in percent.");
+        opacity.lo = 20; opacity.hi = 100; opacity.step = 5;
+        names(row("Counter color", rm::Kind::Choice, &cf.counter_color, "Automatic: turns amber when the game goes a little slower than it should, and red when much slower. 30 where the game itself stays at 30 is normal."), colors, 4);
+        names(row("When to show it", rm::Kind::Choice, &cf.counter_when, "Only when it drops: it appears when the game slows down, and goes away three seconds after it is well again."), when, 2);
+        if (cf.counter_style != Config::CounterClassic) row("Refresh rate", rm::Kind::Toggle, &cf.counter_hz, "Also how many times per second the display can change its picture (Hz).");
+        if (cf.counter_style == Config::CounterPanel || cf.counter_style == Config::CounterBar) {
+            static const char *const parts[][2] = {{"Graph of the times", "The time between each picture and the next. The dashed line is how long it should be; peaks are stutters."},
+                                                   {"Picture time", "Milliseconds between two pictures: 16.7 at 60 FPS, 33.3 at 30."},
+                                                   {"Graphics engine", "Which one is drawing the game now: Metal, Metal 4 or OpenGL."},
+                                                   {"Pictures on time", "How many of the last ten seconds' pictures came when they should."},
+                                                   {"Graphics card time (GPU)", "Milliseconds that the graphics card needs for one picture. Measured with Metal and Metal 4, not with OpenGL."},
+                                                   {"Processor time (CPU)", "Milliseconds of processor that preparing one picture takes. The logic of the game is not in it."},
+                                                   {"Memory in use", "What the whole game takes, as in Activity Monitor."}};
+            for (int i = 0; i < Config::CounterParts; ++i)
+                if (i != Config::PartGpu || metal_native::active()) row(parts[i][0], rm::Kind::Toggle, &cf.counter_parts[i], parts[i][1]);
+        }
+    }
+#ifndef NJ_MOBILE
+    rm::Option key = keys_page::row(nj::runtime::input::ActCounter);
+    key.label = "Key that shows or hides it";
+    c.options.push_back(key);
+#endif
+}
+
+}  // namespace
+
 void menu_frame(SDL_Window *window) {
     if (!g_menu_open) {
         g_open_frames = 0;
         return;
     }
     ++g_open_frames;
+    perf::not_judged();
     if (!g_ctx) init_imgui(window);
     g_menu_window = window;
     ImGuiContext *prev = ImGui::GetCurrentContext();
@@ -1302,12 +1404,6 @@ void menu_frame(SDL_Window *window) {
                 o.label = "Language"; o.kind = rm::Kind::Choice; o.value = &m_lang; o.names = lang_names.data(); o.n = (int)lang_names.size();
                 o.on_change = re4_apply_language;
                 o.hint = "The language of the menus. Changing between languages with the same alphabet is immediate.";
-                add(c, o);
-            }
-            {
-                rm::Option o;
-                o.label = "Show FPS & Refresh Rate"; o.kind = rm::Kind::Toggle; o.value = &m_fps;
-                o.hint = "Shows the frame rate in a corner of the screen.";
                 add(c, o);
             }
             if (nj::runtime::game_version() != nj::runtime::GameVersion::Europe) {   // before the disc is read it is not known which one it is
@@ -1748,7 +1844,26 @@ void menu_frame(SDL_Window *window) {
             const float sw = (float)dw, sh = (float)dh;
             for (const char *o : {"Aspect ratio", "Screen fit", "Picture ratio"})
                 attach("Graphics", o, 0.7f, [sw, sh](const pv::Ctx &k) { pv::screen_fit(k, sw, sh, g_aspect, g_screen_fit, g_screen_ratio); });
-            attach("Display", "Show FPS & Refresh Rate", 0.625f, [](const pv::Ctx &k) { pv::fps_corner(k, g_show_fps ? 1 : 0); });
+            for (auto &cc : cats)
+                if (std::strcmp(cc.label, "Display") == 0) counter_rows(cc, m_fps);   // the last ones of the page
+            {
+                const fps_counter::Look cl = counter_look(window);
+                bool in = false;
+                for (auto &cc : cats)
+                    if (std::strcmp(cc.label, "Display") == 0)
+                        for (auto &oo : cc.options) {   // the whole group
+                            in = in || (oo.kind == rm::Kind::Title && !std::strcmp(oo.label, "Performance counter"));
+                            if (!in || oo.kind == rm::Kind::Title) continue;
+                            oo.preview_h = 0.625f;
+                            oo.preview_fn = [ctx, cl](ImDrawList *dl, ImVec2 a, ImVec2 b, float dpx) {   // larger than it will be next to the picture, to be seen
+                                const pv::Ctx k = ctx(dl, a, b, dpx);
+                                pv::game_picture(k);
+                                dl->PushClipRect(a, b, true);
+                                if (g_show_fps) fps_counter::draw(dl, a, b, (b.y - a.y) / 210.0f, fps_counter::sample(k.t), cl);
+                                dl->PopClipRect();
+                            };
+                        }
+            }
         }
         // ---------------- categories libres (contenu ImGui dans le cadre RE4) ----------------
         {
@@ -2451,80 +2566,65 @@ void fps_overlay_frame(SDL_Window *window) {
     if (g_menu_open || g_title_home) return;   // meme contexte ImGui : sa trame avalerait les touchers du menu / de l'accueil
     const auto &pr = nj::runtime::g_p3_progress;
     if (pr.phase.load() != 0) return;
+    static const bool timed = NJ_ENV("NJ_COUNTERCOST") != nullptr;   // tests: what the counter costs
+    const double t0 = timed ? perf::thread_ms() : 0;
 
     if (!g_ctx) init_imgui(window);
     ImGuiContext *prev = ImGui::GetCurrentContext();
     ImGui::SetCurrentContext(g_ctx);
 
-    static float s_fps = 30.0f;
-    static int s_refresh_rate = 60;
-    static auto s_last_time = std::chrono::steady_clock::now();
-    static bool s_rate_queried = false;
-
-    const auto now = std::chrono::steady_clock::now();
-    const double dt = std::chrono::duration<double>(now - s_last_time).count();
-    s_last_time = now;
-    // Coeur natif : images neuves du jeu par seconde, comptees sur des fenetres d'une demi-seconde. Sinon (ancien chemin) :
-    // cadence des presentations.
-    static unsigned s_img0 = 0;
-    static double s_win = 0;
-    static bool s_native_seen = false;
-    if (g_game_images != 0) s_native_seen = true;
-    if (s_native_seen) {
-        s_win += (dt > 0 && dt < 1.0) ? dt : 0;
-        if (s_win >= 0.5) {
-            s_fps = (float)((g_game_images - s_img0) / s_win);
-            s_img0 = g_game_images;
-            s_win = 0;
-        }
-    } else if (dt > 0 && dt < 1.0) {
-        // New pictures over half a second, not presentations: showing the same one twice counted as two, and 35 read as 60.
-        const unsigned drawn = g_pictures.load(std::memory_order_relaxed);
-        s_win += dt;
-        if (s_win >= 0.5) {
-            s_fps = (float)((drawn - s_img0) / s_win);
-            s_img0 = drawn;
-            s_win = 0;
-        }
-    }
-
-    if (!s_rate_queried && window) {
-        SDL_DisplayMode mode;
-        const int idx = SDL_GetWindowDisplayIndex(window);
-        if (SDL_GetCurrentDisplayMode(idx >= 0 ? idx : 0, &mode) == 0 && mode.refresh_rate > 0) {
-            s_refresh_rate = mode.refresh_rate;
-            s_rate_queried = true;
-        }
-    }
-
-    nj::ui_gpu::imgui_new_frame();
-    ImGui::NewFrame();
-
-    const ImGuiIO &io = ImGui::GetIO();
-    char text[64];
-    std::snprintf(text, sizeof text, "%.1f FPS / %d Hz", s_fps, s_refresh_rate);
-
-    ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x - ImGui::GetFontSize() * 11.5f, ImGui::GetFontSize() * 0.6f), ImGuiCond_Always);
-    ImGui::SetNextWindowBgAlpha(0.40f);
-    const ImGuiWindowFlags win_flags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize |
-                                       ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoFocusOnAppearing |
-                                       ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoMove;
-    if (g_show_fps) {
-        if (ImGui::Begin("##fps_overlay", nullptr, win_flags)) {
-            ImGui::TextColored(ImVec4(0.25f, 0.95f, 0.35f, 1.0f), "%s", text);
-        }
-        ImGui::End();
-    }
-
     int dw = 0, dh = 0;
     SDL_GL_GetDrawableSize(window, &dw, &dh);
-    ImVec2 at;
-    float high = 0;
-    bool enemy = false;
-    if (crosshair_place(dw, dh, io.DisplaySize, at, high, enemy)) crosshair_draw(ImGui::GetBackgroundDrawList(), at, high, enemy);
-    ImGui::Render();
-    nj::ui_gpu::imgui_render(ImGui::GetDrawData(), dw, dh);
+    const perf::Figures *f = nullptr;
+    float there = 0;
+    bool small = false;
+    if (g_show_fps) {
+        const input::Re4Context c = input::re4_context_read();
+        if (c.valid && (c.mode == input::Re4Mode::Movie || c.changing_room || c.fade > 0.9f || c.death)) perf::not_judged();
+        small = c.valid && (c.mode == input::Re4Mode::SubScreen || c.mode == input::Re4Mode::Shop);
+        f = &perf::read();
+        there = fps_counter::seen(*f, SDL_GetTicks() / 1000.0);
+    }
+    const bool crosshair_on = Config::get().crosshair;
+    if (there > 0 || crosshair_on) {
+        nj::ui_gpu::imgui_new_frame();
+        ImGui::NewFrame();
+        const ImVec2 screen = ImGui::GetIO().DisplaySize;
+        ImDrawList *dl = ImGui::GetBackgroundDrawList();
+        ImVec2 at;
+        float high = 0;
+        bool enemy = false;
+        if (crosshair_on && crosshair_place(dw, dh, screen, at, high, enemy)) crosshair_draw(dl, at, high, enemy);
+        if (there > 0 && dw > 0 && dh > 0) {
+            // The life and the ammunition of the game, at the bottom right of its picture.
+            const auto r = nj::runtime::input::touch::game_rect(dw, dh);
+            const float sx = screen.x / dw, sy = screen.y / dh;
+            const ImVec4 gauge((r.x + r.w * 0.72f) * sx, (r.y + r.h * 0.66f) * sy, (r.x + r.w) * sx, (r.y + r.h) * sy);
+            const int first = dl->VtxBuffer.Size;
+            fps_counter::Look look = counter_look(window);
+            look.small = small;
+            fps_counter::draw(dl, ImVec2(0, 0), screen, screen.y / 390.0f, *f, look, &gauge);
+            if (there < 1)
+                for (int i = first; i < dl->VtxBuffer.Size; ++i) {
+                    ImU32 &c = dl->VtxBuffer[i].col;
+                    c = (c & ~IM_COL32_A_MASK) | ((ImU32)((c >> IM_COL32_A_SHIFT) * there) << IM_COL32_A_SHIFT);
+                }
+        }
+        ImGui::Render();
+        nj::ui_gpu::imgui_render(ImGui::GetDrawData(), dw, dh);
+    }
     ImGui::SetCurrentContext(prev);
+    if (timed) {
+        static double sum = 0;
+        static int n = 0;
+        sum += perf::thread_ms() - t0;
+        if (++n == 300) {
+            NJ_PRINTF("[COUNTER] style=%d us=%.1f fps=%.1f ms=%.2f on_time=%.1f gpu=%.2f cpu=%.2f memory=%.0f pace=%.2f judged=%d\n", g_show_fps ? Config::get().counter_style : -1, sum * 1000 / n, f ? f->fps : 0, f ? f->ms : 0,
+                      f ? f->on_time : 0, f ? f->gpu : 0, f ? f->cpu : 0, f ? f->memory : 0, f ? f->pace : 0, f ? f->judged : 0);
+            sum = n = 0;
+            if (*NJ_ENV("NJ_COUNTERCOST") == 't') Config::get().counter_style = (Config::get().counter_style + 1) % Config::CounterStyles;   // all of them, one after the other
+        }
+    }
 }
 
 void shaders_frame(SDL_Window *window, unsigned done, unsigned total) {

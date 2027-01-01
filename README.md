@@ -94,6 +94,8 @@ Fire only uses the weapon. Kicks, doors, things to take and everything else the 
 
 Without the crosshair, **Laser color** and **Laser opacity** change the line and the dot of your own weapons.
 
+**F10 > Display > Performance counter** has eight styles (number, pill, graph, full panel, top bar, match the menu, gauge, classic), with place, size, opacity, colour, which figures to show, and **Only when it drops**. F9 hides and shows it. 30 where the game itself runs at 30 is not marked as slow. The GPU time is not measured with OpenGL, and CPU is only the work of preparing the picture.
+
 **F10 > Aim > Aim speed-up** (**Original** or **Fast**) is how long Leon takes to raise a gun or the knife: Fast cuts it to about half, and the first slash comes sooner. Rate of fire, damage and reloading stay the same. With either, the mouse moves the aim from the first moment and a Fire pressed while he raises the weapon goes off as soon as it is up.
 
 Two more options are still being tested and are off by default. With Side steps, **F10 > Controls > Animations > Remaster (test)** gives Leon other standing, walking and running animations, written for this project and mixed with a free library (see [Credits](#credits)); aiming keeps the original ones. **F10 > Graphics > Leon and characters > Improved (test)**, only in native Metal, draws rounder outlines and sharper clothes and skin, made from your own disc while you play.

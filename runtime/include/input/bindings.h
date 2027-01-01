@@ -34,6 +34,7 @@ enum Act : int {
     ActForward, ActBack, ActLeft, ActRight, ActRun, ActQuickTurn, ActInteract,
     ActAim, ActFire, ActReload, ActKnife, ActZoomIn, ActZoomOut,
     ActAshley, ActInventory, ActMap, ActPause,
+    ActCounter,   // not for the game: shows or hides the performance counter (launcher/settings_menu.cpp)
     ActLookUp, ActLookDown, ActLookLeft, ActLookRight,
     ActSkip,
     ActQteTap, ActQteAB, ActQteLR,   // the two keys of ActQteAB and ActQteLR are pressed together: not two ways of doing the same

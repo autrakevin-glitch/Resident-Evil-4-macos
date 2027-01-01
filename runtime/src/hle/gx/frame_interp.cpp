@@ -46,6 +46,7 @@ using namespace nj::obf_litteraux;   // "texte"_g : chiffre dans le binaire
 #include <mutex>
 #include <thread>
 
+#include "../../core/perf_figures.h"
 #include "input/re4_context.h"
 #include "runtime/env.h"
 #include "runtime/log.h"
@@ -152,10 +153,14 @@ bool retry() {
 // The mean of the last ones; the one tried again counts in full.
 void measured(double& mean, double d) { mean = s_retrying ? d : mean * 0.8 + d * 0.2; }
 
-void timed_render(FrameRenderer* r) {
+constexpr float kGameMs = 1000.0f / 30;
+// hold: how long the picture should stay (core/perf_figures.h).
+void timed_render(FrameRenderer* r, float hold) {
     nj::runtime::gfx::g_pictures.fetch_add(1, std::memory_order_relaxed);
+    const double cpu = perf::thread_ms();
     const auto t0 = Clock::now();
     r->draw_frame(s_b);
+    perf::picture_drawn(hold, perf::thread_ms() - cpu);
     const double d = std::chrono::duration<double>(Clock::now() - t0).count();
     s_render_s = s_render_s * 0.8 + d * 0.2;
 }
@@ -1331,8 +1336,10 @@ void render_final(FrameRenderer* r) {
     crosshair::picture_shown(1.0f);
     s_pending_final = false;
     nj::runtime::gfx::g_pictures.fetch_add(1, std::memory_order_relaxed);
+    const double cpu = perf::thread_ms();
     const auto t0 = Clock::now();
     r->draw_frame(s_b);
+    perf::picture_drawn(kGameMs / 2, perf::thread_ms() - cpu);
     const double d = std::chrono::duration<double>(Clock::now() - t0).count();
     measured(s_final_s, d);
     s_retrying = false;
@@ -1381,7 +1388,7 @@ void interp_new_frame(std::vector<GxOp>& frame, FrameRenderer* r, double parse_s
     if (on)
         analyze(s_b, s_info_b, s_proj_b);   // les registres BP suivis ne doivent pas rater d'image
     s_phase.end(1);
-    bool shown = false;
+    bool shown = false, too_slow = false;   // too_slow: an in-between picture was due and there was no time for it
     // Une image intermediaire au moins doit tenir, sinon on montre B tel quel, sans retard.
     static const int spike = [] { const char* e = NJ_ENV("NJ_FI_SPIKE"); return e ? std::atoi(e) : 0; }();   // tests: a slow moment every so many pictures
     if (static int n = 0; spike && ++n % spike == 0) s_prepare_s = 0.06;
@@ -1403,7 +1410,7 @@ void interp_new_frame(std::vector<GxOp>& frame, FrameRenderer* r, double parse_s
             crosshair::picture_shown(0.5f);
             measured(s_prepare_s, std::chrono::duration<double>(Clock::now() - now).count());
             s_phase.end(3);
-            timed_render(r);
+            timed_render(r, kGameMs / 2);
             s_phase.end(4);
             s_pending_final = true;
             s_final_at = now + std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double>(s_period * 0.5));
@@ -1414,6 +1421,7 @@ void interp_new_frame(std::vector<GxOp>& frame, FrameRenderer* r, double parse_s
             ++g_fi_cuts;   // coupure de camera, objets nouveaux : image refusee
         }
     } else if (on) {
+        too_slow = s_have_a && r;
         if (!(s_period < 1.0 / 28.5))
             ++g_fi_refuse_period;
         else
@@ -1428,7 +1436,7 @@ void interp_new_frame(std::vector<GxOp>& frame, FrameRenderer* r, double parse_s
         s_b_exact = true;
         s_phase.end(3);
         if (r)
-            timed_render(r);
+            timed_render(r, too_slow ? kGameMs / 2 : kGameMs);
         s_phase.end(4);
     }
     phases_report();

@@ -33,6 +33,7 @@
 #include "host_video.h"
 #include "gl_backend.h"
 #include "metal_native.h"
+#include "perf_figures.h"
 #include "input/input_manager.h"
 #include "input/mouse_events.h"
 #include "input/keymap_state.h"
@@ -1198,6 +1199,8 @@ void present_frame(HostLoop &L) {
     rt::metal_native::present();
   else
     rt::gl_backend_swap(L.hv.window, std::chrono::duration<double, std::milli>(s0 - p0).count(), g_loop_render_ms);
+  if (!rt::metal_native::active())
+    rt::perf::picture_shown(std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(), rt::perf::take_new());
   g_loop_render_ms = 0;
 #endif
   g_fl_swap_us +=

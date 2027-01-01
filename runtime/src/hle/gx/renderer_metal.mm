@@ -6,6 +6,7 @@
 // The EFB is kept with its first line at the top, as the console does; OpenGL keeps it upside down.
 #include "../../core/metal_internal.h"
 #include "../../core/metal_native.h"
+#include "../../core/perf_figures.h"
 #include "smooth_mesh.h"
 #include "tev_msl.h"
 #include "zstd.h"
@@ -381,6 +382,7 @@ private:
         std::lock_guard<std::mutex> l(sh->m);
         sh->gpu_ms += (c.GPUEndTime - c.GPUStartTime) * 1000.0;
         ++sh->pictures;
+        perf::gpu_time((c.GPUEndTime - c.GPUStartTime) * 1000.0, false);
         if (c.status == MTLCommandBufferStatusError && ++sh->errors <= 5) {
           NJ_ERR << "[METAL-N] GPU error in the game's picture: " << c.error.localizedDescription.UTF8String << std::endl;
         }

@@ -90,14 +90,7 @@ void screen_fit(const Ctx &c, float screen_w, float screen_h, int aspect43, int 
     text_c(c, ImVec2(mid.x, c.b.y - 8 * c.dp), c.dim, b, tsz(c, 0.7f));
 }
 
-void fps_corner(const Ctx &c, int on) {
-    game_image(c, c.a, c.b);
-    if (on) {
-        const ImVec2 p(c.a.x + 8 * c.dp, c.a.y + 6 * c.dp);
-        c.dl->AddRectFilled(ImVec2(p.x - 3 * c.dp, p.y - 2 * c.dp), ImVec2(p.x + 78 * c.dp, p.y + 18 * c.dp), col(0, 0, 0, 150));
-        text(c, p, col(120, 255, 140), "60 FPS", tsz(c, 0.9f));
-    }
-}
+void game_picture(const Ctx &c) { game_image(c, c.a, c.b); }
 
 void button_icons(const Ctx &c, const IconSet &s, int style) {
     ImDrawList *dl = c.dl;

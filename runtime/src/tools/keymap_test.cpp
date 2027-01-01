@@ -138,6 +138,16 @@ int main() {
         CHECK(z.r.cy == 1.0f);
         z.tick(20);
         CHECK(z.r.cy == 0.0f);
+        // with the binoculars the wheel zooms, and the aim button and the pause one put them down without opening the options
+        Rig b; b.s.binoculars = true;
+        b.ks->notch(b.idx("MA_WD")); b.tick(1);
+        CHECK(b.r.cy == -1.0f);
+        b.tick(12); b.down("ESCAPE"); b.tick(3);
+        CHECK(b.has(LK_B) && !b.has(LK_OPTION));
+        b.s.binoculars = false; b.tick(6);
+        CHECK(!b.has(LK_OPTION));
+        b.up("ESCAPE"); b.tick(4); b.down("ESCAPE"); b.tick(4);
+        CHECK(b.has(LK_OPTION));
     }
     {   // while the game is loading nothing is kept for later
         Rig t;

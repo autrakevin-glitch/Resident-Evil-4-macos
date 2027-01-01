@@ -96,7 +96,8 @@ Situation situation() {
     s.mash = c.qte == Re4Qte::Mash;
     s.ctx = c.mode == Re4Mode::Gameplay && c.player ? CtxScene : c.mode == Re4Mode::Event || c.mode == Re4Mode::Movie ? CtxCutscene : CtxMenu;
     // The label of an offered action (TAKE, CHECK) is a message too, but the player goes on walking.
-    s.text = c.text_wait && !c.prompt && !s.qte;
+    // So is the ZOOM of the binoculars and of the scope: taken for a menu, the wheel moved a cursor that is not there instead of zooming.
+    s.text = c.text_wait && !c.prompt && !s.qte && !c.binoculars && !aim_raise::scoped();
     s.aiming = c.aiming;
     s.binoculars = c.binoculars;
     return s;

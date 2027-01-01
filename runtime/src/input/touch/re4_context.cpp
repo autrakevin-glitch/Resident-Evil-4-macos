@@ -27,6 +27,8 @@ namespace {
 // Adresses de G4BE08 (re4-decomp-upstream). Chaque lecture cite sa source.
 constexpr nj::runtime::GameAddr kPG {0x80314BC8};          // Global* pG (instance Global 0x802E0478)
 constexpr nj::runtime::GameAddr kPPL {0x803159F4};         // cPlayer* pPL
+constexpr nj::runtime::GameAddr kCamCtrl {0x80270604};      // +0x34: which camera is at work
+constexpr uint8_t kCamBinoculars = 12;
 constexpr nj::runtime::GameAddr kPSUB {0x803159F8};        // cSubChar* pSUB (Ashley)
 constexpr nj::runtime::GameAddr kTask0Func {0x802EB044};   // Task[0].func
 constexpr nj::runtime::GameAddr kTitleTask {0x801A07F0};   //   = ecran titre
@@ -713,7 +715,8 @@ Re4Context re4_context_read() {
         if (heap_ptr(pl)) {
             c.aiming = mem.u8(pl + 0xFD) == 6;  // xFD 6 = arme en main (visee)
             // Jumelles : flags_420 bit 2 (0x4) pose par cPlayer::moveBinocular / binoMode (+0x51F) != 0
-            c.binoculars = (mem.u32(pl + 0x420) & 4) != 0 || mem.u8(pl + 0x51F) != 0;
+            // Neither is set at the lookout of the village: there only the camera tells.
+            c.binoculars = (mem.u32(pl + 0x420) & 4) != 0 || mem.u8(pl + 0x51F) != 0 || (c.mode == Re4Mode::Gameplay && mem.u8(kCamCtrl + 0x34) == kCamBinoculars);
         }
         if (c.aiming && heap_ptr(pl)) {
             // pPL->pWep (+0x788) -> pObj (+0x34) -> wep.target (+0x364, include/obj.h)

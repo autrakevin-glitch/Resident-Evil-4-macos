@@ -82,6 +82,18 @@ void pad_read(GuestCpu& cpu, input::PadState& pad) {
         was = f;
     }
 #endif
+#ifdef NJ_DEVTOOLS
+    if (NJ_ENV("NJ_ZOOMLOG")) {   // the scope and the binoculars: camera at work, C stick the game reads and how close each one is (0..1)
+        static uint32_t n = 0, last = 0;
+        const uint32_t c = m.read32(kCamCtrl + kScope), pad4 = m.read32(GameAddr{0x80287E90});
+        const uint32_t now = (pad4 & 0xFF) ^ (uint32_t)m.read8(kCamCtrl + kMode) << 8 ^ (uint32_t)m.read8(pl + 0x51F) << 16;
+        if (++n % 15 == 0 || now != last)
+            NJ_LOG << "[Zoom] tick " << n << " mode " << (int)m.read8(kCamCtrl + kMode) << " bino " << (int)m.read8(pl + 0x51F) << " c " << (int)(int8_t)(pad4 & 0xFF) << " scope "
+                   << (heap_ptr(c) ? m.read_f32(c + 0x138) : -1.0f) << " binoculars " << (heap_ptr(c) ? m.read_f32(c + 0x124) : -1.0f) << " k " << m.read_f32(GameAddr{0x801E67D0}) << ' '
+                   << m.read_f32(GameAddr{0x801E6840}) << std::endl;
+        last = now;
+    }
+#endif
     ::nj_aim_from_view(cpu);
 
     // A scope has a camera of its own, which only listens to the stick.

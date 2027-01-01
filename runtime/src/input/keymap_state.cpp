@@ -108,6 +108,9 @@ Resolved Resolver::step(const Keymap& m, const KeyStates& k, const Situation& no
         ctx_ = s.ctx;
         run_pub_ = next_pub + 18;
     }
+    if (bino_was_ && !s.binoculars)   // the key that put them down does nothing else until it is pressed again
+        for (int i = 0; i < kSourceCount; ++i) stale_[i] = stale_[i] || was_[i];
+    bino_was_ = s.binoculars;
     for (int i = 0; i < kSourceCount; ++i)
     {
         was_[i] = k.on(i);
@@ -177,7 +180,8 @@ Resolved Resolver::step(const Keymap& m, const KeyStates& k, const Situation& no
         if (on[ActAshley]) r.keys |= lk(LK_X);
         if (on[ActInventory]) r.keys |= lk(LK_Y);
     }
-    if (s.binoculars && on[ActAim]) r.keys |= lk(LK_B) | lk(LK_CANCEL);   // the aim button puts them down
+    if (s.binoculars && on[ActPause]) r.keys &= ~lk(LK_OPTION);
+    if (s.binoculars && (on[ActAim] || on[ActPause])) r.keys |= lk(LK_B) | lk(LK_CANCEL);   // the aim button and the pause one put them down
 
     // 180 turn (0x8013E340): the game wants BACK held and a NEW press of CANCEL. If the player is running, CANCEL is already
     // down: it is released for one reading first.

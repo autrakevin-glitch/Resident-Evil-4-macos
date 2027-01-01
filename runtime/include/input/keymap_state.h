@@ -52,7 +52,7 @@ class Resolver {
     uint8_t ctx_ = 0;
     bool stale_[kSourceCount] = {};   // held since before the last change of context: it needs a new press
     bool was_[kSourceCount] = {};     // on at the previous step
-    bool text_was_ = false;
+    bool text_was_ = false, bino_was_ = false;
     uint32_t text_pub_ = 0;           // since when a message waits
     uint32_t run_pub_ = 0;            // from here on a Run key held since before works again
     bool turn_was_ = false;

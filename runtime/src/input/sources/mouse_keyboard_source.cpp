@@ -93,6 +93,7 @@ Situation situation() {
     if (!c.valid) return s;
     s.ask = re4_ask();
     s.qte = c.qte != Re4Qte::None || s.ask != AskNone;
+    s.mash = c.qte == Re4Qte::Mash;
     s.ctx = c.mode == Re4Mode::Gameplay && c.player ? CtxScene : c.mode == Re4Mode::Event || c.mode == Re4Mode::Movie ? CtxCutscene : CtxMenu;
     // The label of an offered action (TAKE, CHECK) is a message too, but the player goes on walking.
     s.text = c.text_wait && !c.prompt && !s.qte;
@@ -296,7 +297,149 @@ static void qte_test(KeyStates& ks, uint8_t room_ctx) {
     set(0, idx(before ? (ab ? "E" : "SPACE") : ab ? "A" : "MB_LEFT"), n < (real ? 40u : 20u) && a != AskR);
     set(1, idx(before ? (ab ? "LSHIFT" : "F") : ab ? "D" : "MB_RIGHT"), n >= (real ? 27u : 11u) && n < (real ? 40u : 20u) && a != AskL && how != "one");
 }
+// NJ_DOORTEST=x:y:z,... (tests, room 101): at each place it looks around for an action, then every way of firing in front of it, and Interact.
+static void door_test(KeyStates& ks, uint8_t room_ctx) {
+    static const char* const want = NJ_ENV("NJ_DOORTEST");
+    if (!want || !g_guest) return;
+    auto& m = g_guest->mmu;
+    const Re4Context c = re4_context_read();
+    static uint32_t since = 0, t0 = 0, room = 0, state = 0;
+    static int st = 0, way = 0, look = 0;
+    static const char* at = want;
+    static const char* const names[] = {"clicks", "gun up, clicks", "knife up, clicks", "E"};
+    const uint32_t t = SDL_GetTicks(), pl = m.read32(nj::runtime::ga(0x803159F4));
+    auto hold = [&](int act, bool on) { const int i = source_index(keymap().slot[act][0]); if (on) ks.press(i); else ks.release(i); };
+    auto let_go = [&] { for (int a : {ActAim, ActKnife, ActFire, ActInteract}) hold(a, false); };
+    if (c.room != (int)room) {
+        if (room == 0x101) { NJ_LOG << "[Door] ROOM CHANGED by: " << names[way] << std::endl; let_go(); st = 9; }
+        room = c.room; since = t;
+    }
+    if (st == 9 || room != 0x101 || pl < 0x80000000u || !*at) return;
+    if (t - since < 2500) return;
+    const uint32_t mgr = nj::runtime::ga(0x802DE700), arr = m.read32(mgr), count = m.read32(mgr + 4), size = m.read32(mgr + 8);
+    for (uint32_t i = 0; i < count && i < 1024; ++i)
+        if (const uint32_t o = arr + i * size; (m.read32(o) & 1) && m.read8(o + 0x100) >= 0x10 && m.read8(o + 0x100) <= 0x20) m.write_f32(o + 0x98, -60000.f);
+    float x = 0, y = 0, z = 0;
+    std::sscanf(at, "%f:%f:%f", &x, &y, &z);
+    const uint32_t d = t - t0;
+    auto next = [&] { let_go(); at += std::strcspn(at, ","); at += *at == ','; st = 0; };
+    if (st == 0) {
+        m.write_f32(pl + 0x94, x); m.write_f32(pl + 0x98, y + 30.f); m.write_f32(pl + 0x9C, z);
+        st = 1; look = 0; t0 = t;
+        return;
+    }
+    if (st == 1) {   // eight ways of looking
+        if (c.prompt && d > 150) { NJ_LOG << "[Door] at " << x << " " << z << ": prompt " << (int)c.prompt << " kind " << std::hex << c.prompt_kind << std::dec << std::endl; st = 2; way = 0; t0 = t; }
+        else if (d > 300) { if (++look > 8) { NJ_LOG << "[Door] at " << x << " " << z << ": nothing offered" << std::endl; next(); } else { m.write_f32(pl + 0xA4, 0.785f * (float)look); t0 = t; } }
+        return;
+    }
+    hold(ActAim, way == 1 && d < 1700);
+    hold(ActKnife, way == 2 && d < 1700);
+    const bool press = d > 700 && d < 1600 && d / 100 % 2;
+    hold(way < 3 ? ActFire : ActInteract, press);
+    const uint32_t now = (m.read32(pl + 0xFC) >> 8 << 8) | (uint32_t)c.prompt << 4 | room_ctx;
+    if (now != state) { state = now; NJ_LOG << "[Door]   " << names[way] << " ms " << d << " prompt " << (int)c.prompt << " ctx " << (int)room_ctx << " Leon " << std::hex << (state >> 8) << std::dec << std::endl; }
+    if (d > 2500) { NJ_LOG << "[Door]   " << names[way] << " done, prompt " << (int)c.prompt << " ctx " << (int)room_ctx << std::endl; if (way < 3) { ++way; t0 = t; } else next(); }
+}
+
+// NJ_MELEETEST=1[:first way] (tests, room 101): puts Leon in front of an enemy, shoots until the game offers the kick, and then answers it in
+// another way each time. Writes what Leon does.
+static void melee_test(KeyStates& ks, uint8_t room_ctx) {
+    static const char* const mode = NJ_ENV("NJ_MELEETEST");
+    if (!mode || !g_guest || room_ctx != CtxScene) return;
+    auto& m = g_guest->mmu;
+    const Re4Context c = re4_context_read();
+    const uint32_t pl = m.read32(nj::runtime::ga(0x803159F4)), t = SDL_GetTicks();
+    if (c.room != 0x101 || pl < 0x80000000u) return;
+    static const int from = std::strchr(mode, ':') ? std::atoi(std::strchr(mode, ':') + 1) : 0;
+    static const char* const names[] = {"click, no weapon up", "knife up, click", "gun up, click", "E", "aim let go and click at once", "knife and click at once", "knife up, E", "gun up, E", "aim let go, click 0.1 s later"};
+    enum { Place, Aim, Shoot, Ready, Act, After };
+    static int st = Place, turn = 0, shots = 0;
+    static uint32_t t0 = 0, first = 0, e = 0, seen = ~0u, offered = 0;
+    static std::string path;
+    static float near = 900;
+    auto hold = [&](int act, bool on) { const int i = source_index(keymap().slot[act][0]); if (on) ks.press(i); else ks.release(i); };
+    const uint32_t mgr = nj::runtime::ga(0x802DE700), arr = m.read32(mgr), count = m.read32(mgr + 4), size = m.read32(mgr + 8);
+    if (!first) { first = t; t0 = t; }
+    if (t - first < 2500) return;
+    const bool kick = c.prompt && (c.prompt_kind == 7 || (c.prompt_kind >= 0x38 && c.prompt_kind <= 0x3D));
+    const uint32_t what = m.read32(pl + 0xFC);
+    if (st >= Ready && (what >> 8) != seen) { char b[16]; std::snprintf(b, sizeof b, " %06x", what >> 8); path += b; seen = what >> 8; }
+    auto go = [&](int to) { st = to; t0 = t; };
+    const int n = (int)std::size(names), w = (turn + from) % n;
+    for (uint32_t i = 0; i < count && i < 1024; ++i)   // the others stay away
+        if (const uint32_t o = arr + i * size; o != e && e && (m.read32(o) & 1) && m.read8(o + 0x100) == m.read8(e + 0x100)) m.write_f32(o + 0x94, m.read_f32(e + 0x94) + 20000.f);
+    if (e && st != Ready && st != Act) {   // and this one right in front, out of reach until it is dazed
+        const float a = m.read_f32(pl + 0xA4), dist = st == Shoot ? near : 3500.f;
+        m.write_f32(e + 0x94, m.read_f32(pl + 0x94) + std::sin(a) * dist);
+        m.write_f32(e + 0x98, m.read_f32(pl + 0x98));
+        m.write_f32(e + 0x9C, m.read_f32(pl + 0x9C) + std::cos(a) * dist);
+    }
+    switch (st) {
+    case Place: {
+        hold(ActAim, false); hold(ActKnife, false); hold(ActFire, false); hold(ActInteract, false);
+        if (t - t0 < 1500) return;
+        if (!e || !(m.read32(e) & 1) || (int16_t)m.read16(e + 0x320) <= 0) {
+            float best = 1e9f;
+            e = 0;
+            for (uint32_t i = 0; i < count && i < 1024; ++i) {
+                const uint32_t o = arr + i * size;
+                if (!(m.read32(o) & 1) || o == pl || (int16_t)m.read16(o + 0x320) <= 0 || m.read8(o + 0x100) < 0x10 || m.read8(o + 0x100) > 0x20) continue;
+                const float d = std::hypot(m.read_f32(o + 0x94) - m.read_f32(pl + 0x94), m.read_f32(o + 0x9C) - m.read_f32(pl + 0x9C));
+                if (d < best) best = d, e = o;
+            }
+            if (!e) { t0 = t; return; }
+            NJ_LOG << "[Melee] enemy " << std::hex << e << " id " << (int)m.read8(e + 0x100) << std::dec << " at " << best << std::endl;
+        }
+        near = 700.f + 300.f * (float)(turn / n % 3);
+        hold(ActAim, true);
+        go(Aim);
+        break;
+    }
+    case Aim:
+        m.write16(e + 0x320, 3000);
+        if (static const char* const as = NJ_ENV("NJ_MELEESTATE"); as && t - t0 > 900 && what >> 8 == 0x000601) {   // dazed without a shot: the state seen after one
+            m.write32(e + 0xFC, (uint32_t)std::strtoul(as, nullptr, 16));
+            ++shots;
+            go(Shoot);
+            break;
+        }
+        if (t - t0 > 900) { ++shots; hold(ActFire, true); go(Shoot); }
+        break;
+    case Shoot:
+        if (t - t0 > 80) hold(ActFire, false);
+        if (kick) { offered = t; seen = ~0u; path.clear(); go(Ready); }
+        else if (t - t0 > 1000) {
+            NJ_LOG << "[Melee] shot " << shots << " enemy hp " << (int16_t)m.read16(e + 0x320) << " state " << std::hex << m.read32(e + 0xFC) << " Leon " << what << std::dec << " away " << m.read_f32(e + 0x94) - m.read_f32(pl + 0x94) << " " << m.read_f32(e + 0x98) - m.read_f32(pl + 0x98)
+                   << " " << m.read_f32(e + 0x9C) - m.read_f32(pl + 0x9C) << " turned " << m.read_f32(pl + 0xA4) << " on him " << c.aim_target << " ms " << t << std::endl;
+            go(shots % 3 ? Aim : Place);
+        }
+        break;
+    case Ready: {   // what comes before the answer
+        hold(ActFire, false);
+        const bool knife = w == 1 || w == 6, gun = w == 2 || w == 7;
+        if (w != 4 && w != 8) { hold(ActAim, gun); hold(ActKnife, knife); }
+        const int r = what >> 16 & 0xff, sub = what >> 8 & 0xff;
+        const bool up = knife ? r == 0x0B && sub == 1 : gun ? r == 6 && sub == 1 : w == 4 || w == 8 || r < 6;
+        if (!kick) { if (t - t0 > 1500) { NJ_LOG << "[Melee] lost the offer before: " << names[w] << std::endl; ++turn; go(Place); } break; }
+        if (!up || t - t0 < 250) break;
+        NJ_LOG << "[Melee] now: " << names[w] << ", prompt " << (int)c.prompt << " kind " << std::hex << c.prompt_kind << " enemy " << m.read32(e + 0xFC) << std::dec << " at " << near << " ms after " << t - offered << std::endl;
+        path += " |";
+        if (w == 4 || w == 8) hold(ActAim, false);
+        if (w == 5) hold(ActKnife, true);
+        if (w != 8) hold(w == 3 || w == 6 || w == 7 ? ActInteract : ActFire, true);
+        go(Act);
+        break;
+    }
+    case Act:
+        if (w == 8 && t - t0 > 100) hold(ActFire, true);
+        if (t - t0 > 220) { hold(ActFire, false); hold(ActInteract, false); }
+        if (t - t0 > 1100) { NJ_LOG << "[Melee] " << names[w] << ":" << path << " enemy " << std::hex << m.read32(e + 0xFC) << std::dec << std::endl; ++turn; go(Place); }
+        break;
+    }
+}
 #endif
+
 
 void KbmSource::poll(PadState pads[4]) {
     // Menu F10 ouvert : la souris et le clavier sont a lui, le jeu recoit une manette au repos.
@@ -318,6 +461,8 @@ void KbmSource::poll(PadState pads[4]) {
     Situation sit = situation();
 #ifdef NJ_DEVTOOLS
     qte_test(ks, sit.ctx);
+    melee_test(ks, sit.ctx);
+    door_test(ks, sit.ctx);
 #endif
     const Resolved r = resolver.step(keymap(), ks, sit, next_pub, last_read);
     sit.ctx = r.ctx;

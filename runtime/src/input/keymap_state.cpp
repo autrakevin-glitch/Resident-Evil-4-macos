@@ -169,7 +169,8 @@ Resolved Resolver::step(const Keymap& m, const KeyStates& k, const Situation& no
         r.keys = (r.keys & ~mine) | give;
         r.any = r.any || give;
     } else if (s.qte) {   // the others ask for buttons, not for actions
-        if (on[ActInteract] || on[ActFire]) r.keys |= lk(LK_A);
+        // While playing, an offer for another button (an order to Ashley) must not turn Fire into the A that opens doors and kicks.
+        if (on[ActInteract] || (on[ActFire] && (s.ctx != CtxScene || s.mash))) r.keys |= lk(LK_A);
         if (on[ActRun] || on[ActReload]) r.keys |= lk(LK_B);
         if (on[ActAim]) r.keys |= lk(LK_RB);
         if (on[ActKnife]) r.keys |= lk(LK_LB);

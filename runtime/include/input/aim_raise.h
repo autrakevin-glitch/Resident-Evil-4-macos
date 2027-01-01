@@ -16,6 +16,8 @@ bool scoped();   // the picture is the one of a scope: the mouse goes to nj_aim_
 
 void pad_read(GuestCpu& cpu, input::PadState& pad);   // game's thread, at each reading of the pad
 
+void fire_first(GuestCpu& cpu);   // Fire of the keyboard is for the weapon, not for the action the game offers
+
 }  // namespace nj::runtime::aim_raise
 
 void nj_aim_scope_mouse(nj::runtime::GuestCpu& cpu, uint32_t scope);              // the hand's movement, for the camera of the scope

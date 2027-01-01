@@ -212,6 +212,30 @@ int main() {
         t.up("MB_RIGHT"); t.up("SPACE"); t.down("E"); t.down("LSHIFT"); t.tick(6);
         CHECK(t.has(LK_A) && t.has(LK_B) && !t.has(LK_LB));
     }
+    {   // Fire never stands for the A that kicks, opens and takes, whatever button the game offers; Interact does
+        for (bool offer : {false, true}) {
+            Rig t(CtxScene);
+            t.s.qte = offer;
+            t.down("MB_LEFT"); t.tick(6);
+            CHECK(t.has(LK_FIRE) && !t.presses[LK_A] && !t.presses[LK_CK] && !t.presses[LK_OK]);
+            t.up("MB_LEFT"); t.tick(6); t.down("E"); t.tick(6);
+            CHECK(t.has(LK_A) && t.has(LK_CK) && !t.has(LK_FIRE));
+        }
+        Rig g(CtxScene);   // but it shakes off somebody who holds Leon
+        g.s.qte = g.s.mash = true;
+        g.down("MB_LEFT"); g.tick(6);
+        CHECK(g.has(LK_A));
+        Rig both(CtxScene);   // one key for the two actions does the two
+        both.m.slot[ActInteract][0] = both.m.slot[ActFire][0];
+        both.down("MB_LEFT"); both.tick(6);
+        CHECK(both.has(LK_FIRE) && both.has(LK_A) && both.has(LK_CK));
+        for (uint8_t ctx : {(uint8_t)CtxMenu, (uint8_t)CtxCutscene}) {
+            Rig t(ctx);
+            t.s.qte = ctx == CtxCutscene;
+            t.tick(8); t.down("MB_LEFT"); t.tick(6);
+            CHECK(t.has(LK_A));
+        }
+    }
     // the events that wait for a tap or a pair have keys of their own
     for (uint8_t ctx : {(uint8_t)CtxScene, (uint8_t)CtxCutscene}) {
         auto rig = [&](uint8_t ask) { Rig t(ctx); t.s.ask = ask; t.s.qte = true; t.tick(8); return t; };

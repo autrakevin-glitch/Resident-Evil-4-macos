@@ -1077,6 +1077,7 @@ void nj_aim_raise_mouse(GuestCpu& cpu, bool raising, bool drop) {
 }
 
 void nj_wii_PlWepLockCtrl(GuestCpu& cpu, GuestFn orig) {
+    nj::runtime::aim_raise::fire_first(cpu);   // right after this the weapon looks at Fire
     const uint32_t lr = cpu.lr;
     if (!nj::runtime::shoulder::active() && now_ms() - g_knife_ms.load() < 100) {
         // NJ_KNIFE_STICK : la hauteur passe par le stick du jeu (sinon PlWepLockRand revient au

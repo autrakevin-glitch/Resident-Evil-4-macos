@@ -32,6 +32,7 @@ struct Situation {
     bool text = false;           // a message waits for "accept" over the scene or the cutscene
     bool aiming = false, qte = false, binoculars = false;
     uint8_t ask = AskNone;       // the quick-time event that waits right now
+    bool mash = false;           // `qte` asks for A again and again
 };
 
 struct Resolved {

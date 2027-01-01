@@ -224,6 +224,8 @@ With Metal, a loading screen prepares the known effects at launch. The list that
 
 ## Credits
 
+This port was made with AI assistance (Claude), which helped write much of the code. The game was played and tested by kvinpp on a real Mac.
+
 - [st4rwhx](https://github.com/st4rwhx): Nightjar, the original port (its program names Ayano as the author).
 - [adonis-singh](https://github.com/adonis-singh/re4): the decompilation it is based on.
 - Albert Marin and Cris Morales: *Resident Evil 4 HD Project*; SpiderCop: its GameCube conversion (not included, see **F10 > Textures**).

@@ -738,7 +738,7 @@ bool draw(std::vector<Category> &cats, State &st, const Skin &sk, Translate tr, 
                 } else if (o.n > 0) {
                     std::string tfit = upper(tr(o.names[cur]));
                     float s2 = ts;
-                    while (s2 > ts * 0.82f && tw(c, tfit.c_str(), s2) > vmax - 80.0f * dp) s2 *= 0.94f;
+                    while (s2 > ts * 0.52f && tw(c, tfit.c_str(), s2) > vmax - 80.0f * dp) s2 *= 0.94f;
                     if (tw(c, tfit.c_str(), s2) > vmax - 80.0f * dp) {   // encore trop long : on coupe et on met « ... » (jamais sous la fleche)
                         while (tfit.size() > 3 && tw(c, (tfit + "...").c_str(), s2) > vmax - 80.0f * dp) {
                             tfit.pop_back();

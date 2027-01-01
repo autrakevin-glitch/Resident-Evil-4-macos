@@ -26,6 +26,7 @@
 // de sa propre fin donnait a ses premiers dessins les valeurs de ses derniers.
 // Le prix : une image de retard, comme toute interpolation.
 #include <ctime>
+#include <fstream>
 #include "input/crosshair.h"
 #include "runtime/gx/frame_interp.h"
 #include "runtime/dev_tour.h"
@@ -1390,8 +1391,8 @@ void interp_new_frame(std::vector<GxOp>& frame, FrameRenderer* r, double parse_s
     s_phase.end(1);
     bool shown = false, too_slow = false;   // too_slow: an in-between picture was due and there was no time for it
     // Une image intermediaire au moins doit tenir, sinon on montre B tel quel, sans retard.
-    static const int spike = [] { const char* e = NJ_ENV("NJ_FI_SPIKE"); return e ? std::atoi(e) : 0; }();   // tests: a slow moment every so many pictures
-    if (static int n = 0; spike && ++n % spike == 0) s_prepare_s = 0.06;
+    static const int spike = [] { const char* e = NJ_ENV("NJ_FI_SPIKE"); return e ? std::atoi(e) : 0; }();   // tests: a slow moment every so many pictures, while the file spike.go exists
+    if (static int n = 0; spike && ++n % spike == 0 && std::ifstream("spike.go").good()) s_prepare_s = 0.06;
     const bool fits = on && r && affordable(s_render_s);
     if (fits && !s_retrying && s_refused) s_refused = 0;
     if (fits) s_retry_after = 6;

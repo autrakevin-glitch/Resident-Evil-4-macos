@@ -80,6 +80,8 @@ The prompts of the game show your own keys (**F10 > Controls > Button prompts**)
 | Examine (Y) | F |
 | Rotate or change page (L / R) | Q / R |
 
+Fire only uses the weapon. Kicks, doors, things to take and everything else the game offers with a prompt answer to **Interact** (E), also while aiming. To have both on one key, as on the GameCube pad, give the same key to the two actions.
+
 **F10 > Controls > Movement** has three ways of moving:
 
 - **Original**: the camera stays behind Leon; the mouse only looks around, and the view comes back.
@@ -108,7 +110,31 @@ Two more options are still being tested and are off by default. With Side steps,
 
 On the test Mac, with native Metal and V-Sync, a play session of about six and a half minutes had 99.6% of its pictures on time. Other areas, settings or Macs can give other results.
 
-## Requirements
+## Install the app (test version)
+
+The easiest way: an app that makes the game on your Mac from your own discs. **It is a test version, tried on one Mac only** (M1, 8 GB, macOS 27). It does not include the game.
+
+You need:
+
+- a Mac with Apple silicon. The app is built for macOS 13 or later, but other versions than the one above were not tried
+- your own **Resident Evil 4 (USA)** for GameCube, Disc 1 and Disc 2, as `.iso`, `.gcm` or `.rvz` (`.rvz` was not tried with the app)
+- Apple's free Command Line Tools. If they are missing the app offers to install them (several hundred MB to download, around 1.5 GB on the disk)
+- 1 GB free while the game is made; it takes up about 40 MB afterwards
+
+Steps:
+
+1. Download the `.dmg` from the [Releases](https://github.com/autrakevin-glitch/hey-stranger/releases) page, open it and drag **Hey, Stranger** to **Applications**.
+2. Open it. The app is not signed with a paid Apple account, so macOS stops it the first time: go to **System Settings > Privacy & Security** and choose **Open Anyway**. Do this only if you downloaded it from this repository.
+3. Choose your Disc 1. Disc 2 is found by itself when it is in the same folder; otherwise the app asks for it. macOS may ask whether the app can read that folder.
+4. Wait while the game is made: one to two minutes on the test Mac. You can stop; it goes on from there the next time. Then the game opens, and from then on the app opens it at once.
+
+Keep the disc images where they are: the game reads them while you play.
+
+The game, your settings and your saves are in `~/Library/Application Support/Hey, Stranger`. They stay on your Mac. A new version of the app makes the game again and keeps the folder `jugar`, with the saves. To uninstall, move the app and that folder to the Trash; **the saves go with the folder**, so copy `jugar` first if you want to keep them.
+
+The app is made by `app/make_dmg.sh` from this repository. It holds the engine and the licences of the libraries it uses, nothing from a disc.
+
+## Building from source: requirements
 
 - Apple Silicon Mac (macOS)
 - Xcode Command Line Tools and CMake
@@ -116,7 +142,7 @@ On the test Mac, with native Metal and V-Sync, a play session of about six and a
 - Your own legal **Resident Evil 4 (USA)** GameCube Disc 1 (`G4BE08`, `main.dol` SHA-1 `5aa5385172d976aa1d9348553b1a3fbc2f5d9622`)
 - An internet connection (the symbol list is downloaded in step 3)
 
-## Step-by-Step Guide
+## Building from source: step by step
 
 ### Step 1: Extract Disc 1 with Dolphin
 
@@ -187,7 +213,7 @@ With Metal, a loading screen prepares the known effects at launch. The list that
 
 ## Notes
 
-- Disc 2 is not requested on initial boot (it is only needed later in the campaign).
+- The game asks for Disc 2 when it opens, right after Disc 1. Have both ready.
 - If you generated the game before December 29, 2026 (USA disc): the game code must be generated again, or the game stops with an error when it asks for disc 2. Update the repository, build the engine again (the two `cmake` commands of step 2) and repeat steps 4 and 5. Your saves are not touched.
 - `config/re4_usa.example.toml` is provided as a template if you prefer to configure custom paths.
 

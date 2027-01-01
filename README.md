@@ -13,7 +13,7 @@ Tested on an M1 MacBook Pro (8 GB) from a clean clone:
 - The game runs at its original 30 fps, with an optional 60 FPS mode (see [below](#60-fps-mode)).
 - Graphics: OpenGL 4.1 (default), Metal, or Metal 4 (a test, macOS 26 or later), chosen in **F10 > Display > Graphics API**. Metal is new and still being tested; it needs no extra download.
 - Keyboard and mouse: every action has its own key or mouse button (see [Controls](#controls)). Mouse aiming works for guns and the knife (USA retail disc).
-- Known issues: occasional short stalls, mostly when entering an area for the first time or in crowded fights; plants that pass very close to the camera can show dark patches around them (seen when Leon dodges the boulder, with OpenGL and Metal; not compared with a console).
+- Known issues: occasional short stalls, mostly when entering an area for the first time; plants that pass very close to the camera can show dark patches around them (seen when Leon dodges the boulder, with OpenGL and Metal; not compared with a console).
 
 Not tested yet: a full playthrough, the shop and the files screen with native Metal, Ashley's sections with the keyboard, the quick-time actions beyond the two boulders and the scene in the cabin with Luis, and real gamepads with this version. The island (disc 2) was only reached by jumping to its rooms in a test build, not by playing up to it.
 
@@ -40,9 +40,9 @@ This counts goals, not the effort each one takes.
 - [x] Crosshair with its own camera beside the shoulder
 - [x] HD texture packs made for Dolphin, installed from the F10 menu
 - [x] Keyboard/mouse button icons
+- [x] Crowded areas without noticeable frame drops (played on the test Mac)
 
 ### To do
-- [ ] Fix frame drops in crowded areas
 - [ ] Test the guide on a brand-new Mac
 - [ ] Test a full playthrough
 

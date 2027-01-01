@@ -140,7 +140,7 @@ The app is made by `app/make_dmg.sh` from this repository. It holds the engine a
 - Xcode Command Line Tools and CMake
 - [Dolphin Emulator](https://dolphin-emu.org/) (to extract your Disc 1 image)
 - Your own legal **Resident Evil 4 (USA)** GameCube Disc 1 (`G4BE08`, `main.dol` SHA-1 `5aa5385172d976aa1d9348553b1a3fbc2f5d9622`)
-- An internet connection (the symbol list is downloaded in step 3)
+- An internet connection (to clone this repository, and for the libraries that CMake downloads; the symbol list is read from your own disc)
 
 ## Building from source: step by step
 
